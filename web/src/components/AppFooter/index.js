@@ -139,7 +139,7 @@ const AppFooter = ({
 										icon={ICONS['EXCHANGE_LOGO']}
 										wrapperClassName="footer-logo"
 									/>
-									<div className="footer-brand-text" style={{ paddingTop: '10px', fontSize: '1.6em', color: '#57b' }}>Forks-ecosystem</div>
+									<div className="footer-brand-text" style={{ paddingTop: '4px', fontSize: '1.6em', color: '#57b' }}>Forks Ecosystem</div>
 								</div>
 								<div className="footer-txt">{constants.description || ''}</div>
 							</div>
@@ -162,7 +162,7 @@ const AppFooter = ({
 							target="_blank"
 							rel="noopener noreferrer"
 						>
-							<span>{links.referral_label || 'Powered by HollaEx'}</span>
+							<span style={{ color: '#69d' }}>{links.referral_label || 'Powered by HollaEx'}</span>
 						</a>
 					)}
 				</div>

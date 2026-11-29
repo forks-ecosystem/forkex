@@ -90,8 +90,9 @@ $footer-logo-color: $trade-tabs-inactive-color;
 		}
 		.footer-public-texts {
 			.footer-public-texts-text {
-				line-height: $font-size-subtext * 2;
-				font-weight: bold;
+//				line-height: $font-size-subtext * 2;
+//				font-weight: bold;
+padding-top:10px;font-size:1.6em;color:#57b
 			}
 		}
 		.footer-public-links {
