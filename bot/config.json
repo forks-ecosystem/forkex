@@ -7,15 +7,9 @@
     },
     "strategy": {
         "symbols": [
-            {"symbol": "lbtc-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "eth-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "btc-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "gor-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "sol-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "trx-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "xht-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "kas-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.1, "max_price": 10.0, "levels": 3},
-            {"symbol": "lbtc-rvn", "spread": 0.5, "order_size": 0.1, "min_price": 1.0, "max_price": 100.0, "levels": 3}
+            {"symbol": "lbtc-rvn", "spread": 0.5, "order_size": 0.1, "min_price": 0.01, "max_price": 1.0, "levels": 3},
+            {"symbol": "rvn-usdt", "spread": 0.5, "order_size": 100, "min_price": 0.0005, "max_price": 0.002, "levels": 3},
+            {"symbol": "lbtc-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.00005, "max_price": 0.0002, "levels": 3}
         ],
         "update_rate": "300s",
         "order_lifetime": "60s",

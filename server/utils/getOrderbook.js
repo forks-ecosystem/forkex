@@ -20,8 +20,11 @@ const getOrderbookUtils = async (params) => {
     }
 
     const rows = await Order.findAll({
-        where: { pair_id: pair.id, status: 'open' },
-        attributes: ['side', 'price', 'size'],
+        where: {
+            pair_id: pair.id,
+            status: { [Op.in]: ['open', 'partially-filled'] }
+        },
+        attributes: ['side', 'price', 'size', 'accepted_amount'],
         raw: true
     });
 
@@ -30,7 +33,9 @@ const getOrderbookUtils = async (params) => {
 
     for (const r of rows) {
         const price = Number(r.price);
-        const size = Number(r.size);
+        // size — исходный объём заявки, accepted_amount — уже исполненный.
+        // В стакан попадает только неисполненный остаток.
+        const size = Number(r.size) - (Number(r.accepted_amount) || 0);
         if (r.side === 'buy' && size > 0) {
             bidMap[price] = (bidMap[price] || 0) + size;
         } else if (r.side === 'sell' && size > 0) {

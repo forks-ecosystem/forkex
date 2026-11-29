@@ -354,7 +354,7 @@ BEGIN
     END IF;
 
     -- What this user's other active orders already reserve in this currency.
-    SELECT COALESCE(SUM(o.size * o.price * (1 + 2 * p.taker_fees)), 0)
+    SELECT COALESCE(SUM(GREATEST(o.size - COALESCE(o.accepted_amount, 0), 0) * o.price * (1 + 2 * p.taker_fees)), 0)
       INTO v_res
       FROM orders o JOIN pairs p ON p.id = o.pair_id
      WHERE o.user_id = NEW.user_id
@@ -362,7 +362,7 @@ BEGIN
        AND o.side = 'buy'
        AND p.pair_2 = v_cur;
     IF NEW.side <> 'buy' THEN
-        SELECT COALESCE(SUM(o.size * (1 + 2 * p.taker_fees)), 0)
+        SELECT COALESCE(SUM(GREATEST(o.size - COALESCE(o.accepted_amount, 0), 0) * (1 + 2 * p.taker_fees)), 0)
           INTO v_res
           FROM orders o JOIN pairs p ON p.id = o.pair_id
          WHERE o.user_id = NEW.user_id

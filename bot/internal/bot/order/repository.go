@@ -90,6 +90,11 @@ func (r *OrderRepository) SaveOrder(order OrderData) (string, error) {
     if orderType == "" {
         orderType = "limit"
     }
+
+    status := order.Status
+    if status == "" {
+        status = "open"
+    }
     
     query := `
         INSERT INTO orders (
@@ -108,7 +113,7 @@ func (r *OrderRepository) SaveOrder(order OrderData) (string, error) {
     err := r.db.QueryRow(context.Background(), query,
         order.UserID, order.PairID, order.ConfigID, order.BotUserID,
         symbol, order.Side, orderType, order.Price, size,
-        order.Status, order.Accepted, order.AcceptedAmount, order.Fee,
+        status, order.Accepted, order.AcceptedAmount, order.Fee,
         order.OrderID, order.ExecutionStrategy, order.Quantity,
         order.CreatedAt, order.UpdatedAt,
     ).Scan(&orderID)
@@ -209,7 +214,7 @@ func (r *OrderRepository) GetActiveOrders(configID int) ([]OrderData, error) {
             created_at, updated_at, quantity
         FROM orders
         WHERE config_id = $1
-          AND status IN ('pending', 'open')
+          AND status IN ('pending', 'open', 'partially-filled')
         ORDER BY created_at DESC
         LIMIT 50
     `
@@ -242,6 +247,16 @@ func (r *OrderRepository) GetActiveOrders(configID int) ([]OrderData, error) {
         if order.Quantity == 0 {
             order.Quantity = order.Size
         }
+
+        // Для частично исполненной заявки в работе остаётся только
+        // неисполненный остаток: size хранит исходный объём,
+        // accepted_amount — уже исполненный.
+        remaining := order.Size - order.AcceptedAmount
+        if remaining < 0 {
+            remaining = 0
+        }
+        order.Size = remaining
+        order.Quantity = remaining
 
         orders = append(orders, order)
     }
@@ -482,7 +497,7 @@ func (r *OrderRepository) CancelOrder(orderID string) error {
         SET status = 'canceled',
             updated_at = $1
         WHERE order_id = $2
-          AND status IN ('pending', 'open')`
+          AND status IN ('pending', 'open', 'partially-filled')`
 
     result, err := r.db.Exec(context.Background(), query, time.Now(), orderID)
     if err != nil {

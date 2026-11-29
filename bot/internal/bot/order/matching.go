@@ -67,7 +67,7 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 		if remaining <= fillEpsilon {
 			break
 		}
-		matched := math.Min(remaining, rest.Size)
+		matched := math.Min(remaining, rest.Quantity)
 		if matched <= fillEpsilon {
 			continue
 		}
@@ -78,7 +78,7 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 			log.Printf("[Matching] Failed to insert trade: %v", err)
 			continue
 		}
-		if rest.Size-matched <= fillEpsilon {
+		if rest.Quantity-matched <= fillEpsilon {
 			r.recordOrderEvent(rest, models.EventOrderFilled)
 		}
 		remaining -= matched
@@ -90,13 +90,18 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 
 	if remaining <= fillEpsilon {
 		// Полное исполнение
-		r.finalizeTakerOrder(ctx, orderID, "filled", orderData.Quantity)
+		r.finalizeTakerOrder(ctx, orderID, "closed", orderData.Quantity)
 		r.recordOrderEvent(orderData, models.EventOrderFilled)
 	} else if filledQty > fillEpsilon {
-		// Частичное исполнение — остаток остаётся в стакане либо отменяется
+		// Частичное исполнение: исходный size сохраняется, исполненный объём
+		// пишется в accepted_amount, заявка остаётся в стакане как
+		// partially-filled (если не IOC).
 		_, _ = r.db.Exec(ctx,
-			`UPDATE orders SET size = $1, quantity = $1, updated_at = NOW() WHERE order_id = $2 AND status = 'open'`,
-			remaining, orderID)
+			`UPDATE orders
+			    SET accepted_amount = $1, accepted = true,
+			        status = 'partially-filled', updated_at = NOW()
+			  WHERE order_id = $2 AND status IN ('open', 'partially-filled')`,
+			filledQty, orderID)
 		if ioc {
 			if err := r.CancelOrder(orderID); err != nil {
 				log.Printf("[Matching] Failed to cancel leftover %s: %v", orderID, err)
@@ -127,22 +132,26 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 	var query string
 	if orderData.Side == "buy" {
 		query = `
-			SELECT id, order_id, user_id, config_id, bot_user_id, symbol, side, price, size, quantity
+			SELECT id, order_id, user_id, config_id, bot_user_id, symbol, side, price,
+			       size, quantity, COALESCE(accepted_amount, 0) AS accepted_amount
 			FROM orders
-			WHERE pair_id = $1 AND status = 'open'
+			WHERE pair_id = $1 AND status IN ('open', 'partially-filled')
 			  AND side = 'sell'
 			  AND price <= $2
+			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
 			  AND config_id <> $3 AND bot_user_id <> $4
 			ORDER BY price ASC, created_at ASC
 			LIMIT 50
 		`
 	} else {
 		query = `
-			SELECT id, order_id, user_id, config_id, bot_user_id, symbol, side, price, size, quantity
+			SELECT id, order_id, user_id, config_id, bot_user_id, symbol, side, price,
+			       size, quantity, COALESCE(accepted_amount, 0) AS accepted_amount
 			FROM orders
-			WHERE pair_id = $1 AND status = 'open'
+			WHERE pair_id = $1 AND status IN ('open', 'partially-filled')
 			  AND side = 'buy'
 			  AND price >= $2
+			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
 			  AND config_id <> $3 AND bot_user_id <> $4
 			ORDER BY price DESC, created_at ASC
 			LIMIT 50
@@ -161,60 +170,56 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 		var o OrderData
 		if err := rows.Scan(
 			&o.ID, &o.OrderID, &o.UserID, &o.ConfigID, &o.BotUserID,
-			&o.Symbol, &o.Side, &o.Price, &o.Size, &o.Quantity,
+			&o.Symbol, &o.Side, &o.Price, &o.Size, &o.Quantity, &o.AcceptedAmount,
 		); err != nil {
 			log.Printf("[Matching] Error scanning resting order: %v", err)
 			continue
 		}
-		if o.Quantity <= 0 {
-			o.Quantity = o.Size
+		remaining := o.Size - o.AcceptedAmount
+		if remaining < 0 {
+			remaining = 0
 		}
+		// Quantity — неисполненный остаток, Size — исходный объём заявки.
+		o.Quantity = remaining
 		resting = append(resting, o)
 	}
 	return resting, rows.Err()
 }
 
-// decrementRestingOrder уменьшает объём встречной заявки или помечает её исполненной.
+// decrementRestingOrder фиксирует исполнение встречной заявки: исходный size
+// не меняется, исполненный объём накапливается в accepted_amount.
 // Возвращает false, если заявка уже была изменена конкурирующим исполнением.
 func (r *OrderRepository) decrementRestingOrder(ctx context.Context, rest OrderData, matched float64) bool {
-	newSize := rest.Size - matched
-	if newSize <= fillEpsilon {
-		res, err := r.db.Exec(ctx,
-			`UPDATE orders
-			 SET status = 'filled', accepted = true, accepted_amount = $1, size = 0, quantity = 0,
-			     updated_at = NOW()
-			 WHERE id = $2 AND status = 'open'`,
-			rest.Size, rest.ID)
-		if err != nil {
-			log.Printf("[Matching] Failed to fill resting order %d: %v", rest.ID, err)
-			return false
-		}
-		if res.RowsAffected() == 0 {
-			return false
-		}
-	} else {
-		res, err := r.db.Exec(ctx,
-			`UPDATE orders SET size = $1, quantity = $1, updated_at = NOW()
-			 WHERE id = $2 AND status = 'open'`,
-			newSize, rest.ID)
-		if err != nil {
-			log.Printf("[Matching] Failed to reduce resting order %d: %v", rest.ID, err)
-			return false
-		}
-		if res.RowsAffected() == 0 {
-			return false
-		}
+	newAccepted := rest.AcceptedAmount + matched
+	status := "partially-filled"
+	if newAccepted >= rest.Size-fillEpsilon {
+		newAccepted = rest.Size
+		status = "closed"
+	}
+	res, err := r.db.Exec(ctx,
+		`UPDATE orders
+		    SET accepted_amount = $1, accepted = true, status = $2, updated_at = NOW()
+		  WHERE id = $3
+		    AND status IN ('open', 'partially-filled')
+		    AND COALESCE(accepted_amount, 0) = $4`,
+		newAccepted, status, rest.ID, rest.AcceptedAmount)
+	if err != nil {
+		log.Printf("[Matching] Failed to update resting order %d: %v", rest.ID, err)
+		return false
+	}
+	if res.RowsAffected() == 0 {
+		return false
 	}
 	return true
 }
 
-// finalizeTakerOrder обновляет статус маркетабельного ордера после полного исполнения
+// finalizeTakerOrder обновляет статус маркетабельного ордера после полного исполнения.
+// Исходный size сохраняется, исполненный объём пишется в accepted_amount.
 func (r *OrderRepository) finalizeTakerOrder(ctx context.Context, orderID, status string, acceptedAmount float64) {
 	_, err := r.db.Exec(ctx,
 		`UPDATE orders
-		 SET status = $1, accepted = true, accepted_amount = $2,
-		     updated_at = NOW()
-		 WHERE order_id = $3 AND status = 'open'`,
+		    SET status = $1, accepted = true, accepted_amount = $2, updated_at = NOW()
+		  WHERE order_id = $3 AND status IN ('open', 'partially-filled')`,
 		status, acceptedAmount, orderID)
 	if err != nil {
 		log.Printf("[Matching] Failed to finalize taker order %s: %v", orderID, err)
@@ -238,7 +243,7 @@ func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, p
 	tradeValue := price * quantity
 	makerFee := tradeValue * 0.001 // 0.1%
 	takerFee := tradeValue * 0.002 // 0.2%
-	baseCoin := baseCoinForSymbol(taker.Symbol)
+	quoteCoin := quoteCoinForSymbol(taker.Symbol)
 
 	query := `
 		INSERT INTO trades (
@@ -263,7 +268,7 @@ func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, p
 		taker.Side, taker.Symbol, quantity, price,
 		makerUUID, takerUUID, now,
 		makerFee, takerFee,
-		"usdt", baseCoin,
+		quoteCoin, quoteCoin,
 		true, maker.BotUserID, taker.BotUserID,
 		1, 1,
 		taker.PairID, now, now,
@@ -331,6 +336,21 @@ func baseCoinForSymbol(symbol string) string {
 	for _, suffix := range []string{"usdt", "usdc", "btc", "eth"} {
 		if strings.HasSuffix(s, suffix) {
 			return strings.TrimSuffix(s, suffix)
+		}
+	}
+	return s
+}
+
+// quoteCoinForSymbol извлекает котируемую монету из символа пары.
+// Для "lbtc-usdt" вернёт "usdt".
+func quoteCoinForSymbol(symbol string) string {
+	s := strings.ToLower(strings.TrimSpace(symbol))
+	if idx := strings.IndexAny(s, "-/"); idx > 0 && idx+1 < len(s) {
+		return s[idx+1:]
+	}
+	for _, suffix := range []string{"usdt", "usdc", "btc", "eth"} {
+		if strings.HasSuffix(s, suffix) {
+			return suffix
 		}
 	}
 	return s

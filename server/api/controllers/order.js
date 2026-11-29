@@ -44,8 +44,13 @@ const createOrder = (req, res) => {
 		delete order.price;
 	}
 	toolsLib.order.createUserOrderByKitId(user_id, order.symbol, order.side, order.size, order.type, order.price, opts)
-		.then((order) => {
-			return res.json(order);
+		.then((createdOrder) => {
+			// Для локальных пар (lbtc-rvn и др.) облачный API может вернуть
+			// ордер без size — подставляем из запроса.
+			if (createdOrder && (createdOrder.size == null || createdOrder.size === 0)) {
+				createdOrder.size = Number(order.size) || createdOrder.size;
+			}
+			return res.json(createdOrder);
 		})
 		.catch((err) => {
 			loggerOrders.error(

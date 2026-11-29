@@ -21,19 +21,19 @@ func (s *ConservativeMarketMaker) placeSmartOrders(
     // Рассчитываем количество уровней
     levels := int(s.getConfigValue(ctx, "levels", 5))
     
-    // Получаем базовый размер ордера
+    // Получаем базовый размер ордера из конфига пары.
+    // order_size задаётся в базовой валюте: 0.1 LBTC / 100 RVN / 0.1 LBTC.
     baseSize := s.getConfigValue(ctx, "order_size", 0.01)
     
-    // Используем рекомендуемые размеры из анализа
+    // Размеры из анализатора — только рекомендация; конфиг пары имеет
+    // приоритет, иначе книга заполняется пылью (0.008–0.012).
     buySize := baseSize
     sellSize := baseSize
-    if conditions != nil && conditions.RecommendedSizes != nil {
-        if size, ok := conditions.RecommendedSizes["buy"]; ok {
-            buySize = size
-        }
-        if size, ok := conditions.RecommendedSizes["sell"]; ok {
-            sellSize = size
-        }
+    if buySize <= 0 {
+        buySize = 0.01
+    }
+    if sellSize <= 0 {
+        sellSize = 0.01
     }
     
     // Корректируем на текущую позицию (инвентарный контроль)
@@ -64,11 +64,9 @@ func (s *ConservativeMarketMaker) placeSmartOrders(
             askPrice = s.adjustPriceToResistance(askPrice, conditions.ResistanceLevels, false)
         }
         
-        // Рассчитываем размер для уровня (уменьшается с удалением от цены)
-        levelSizeFactor := 1.0 - float64(i-1)*0.15
-        if levelSizeFactor < 0.3 {
-            levelSizeFactor = 0.3
-        }
+        // Размер одинаковый на всех уровнях: конфиг задаёт объём заявки,
+        // а не суммарный объём лестницы.
+        levelSizeFactor := 1.0
         
         // Размещаем buy ордер
         if positionRatio < 0.9 { // Не покупаем, если почти достигли максимума

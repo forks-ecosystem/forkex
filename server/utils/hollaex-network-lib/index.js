@@ -888,17 +888,27 @@ RETURNING order_id;
         if (takerSide === 'buy') {
             // Buy order crosses with sells at or below buy price
             crossingQuery = `
-                SELECT order_id, user_id, price, size
+                SELECT order_id, user_id, price, size,
+                       COALESCE(accepted_amount, 0) AS accepted_amount,
+                       GREATEST(size - COALESCE(accepted_amount, 0), 0) AS remaining
                 FROM orders
-                WHERE pair_id = $1 AND side = 'sell' AND status = 'open' AND price <= $2
+                WHERE pair_id = $1 AND side = 'sell'
+                  AND status IN ('open', 'partially-filled')
+                  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
+                  AND price <= $2
                 ORDER BY price ASC, created_at ASC
             `;
         } else {
             // Sell order crosses with buys at or above sell price
             crossingQuery = `
-                SELECT order_id, user_id, price, size
+                SELECT order_id, user_id, price, size,
+                       COALESCE(accepted_amount, 0) AS accepted_amount,
+                       GREATEST(size - COALESCE(accepted_amount, 0), 0) AS remaining
                 FROM orders
-                WHERE pair_id = $1 AND side = 'buy' AND status = 'open' AND price >= $2
+                WHERE pair_id = $1 AND side = 'buy'
+                  AND status IN ('open', 'partially-filled')
+                  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
+                  AND price >= $2
                 ORDER BY price DESC, created_at ASC
             `;
         }
@@ -911,14 +921,15 @@ RETURNING order_id;
         for (const maker of crossingOrders) {
             if (remSize <= 0) break;
 
-            const makerSize = Number(maker.size);
-            if (makerSize <= 0) continue;
+            const makerRemaining = Number(maker.remaining);
+            if (makerRemaining <= 0) continue;
 
-            const fillSize = Math.min(remSize, makerSize);
+            const fillSize = Math.min(remSize, makerRemaining);
             const tradePrice = Number(maker.price); // price-time priority: maker's price
             const quantity = fillSize * tradePrice;  // quote amount
 
-            // Fees
+            // Fees are charged in the quote currency (they are a percentage of
+            // the quote value of the fill).
             const makerFee = quantity * makerFeeRate;
             const takerFee = quantity * takerFeeRate;
 
@@ -926,7 +937,7 @@ RETURNING order_id;
             const takerDirection = takerSide === 'buy' ? 'buy' : 'sell';
             const makerDirection = takerSide === 'buy' ? 'sell' : 'buy';
 
-            await db.query(
+            const tradeResult = await db.query(
                 `INSERT INTO trades (
                     side, direction, symbol, size, price, quantity,
                     maker_order_id, taker_order_id,
@@ -941,33 +952,33 @@ RETURNING order_id;
                     $11, $12,
                     $13, $14,
                     $15, NOW(), NOW()
-                )`,
+                ) RETURNING id`,
                 {
                     bind: [
                         takerDirection, takerDirection, symbol, fillSize, tradePrice, quantity,
                         maker.order_id, takerOrderId,
                         makerFee, takerFee,
-                        baseCurrency, baseCurrency,
+                        quoteCurrency, quoteCurrency,
                         maker.user_id, takerUserId,
                         pairId
                     ],
                     type: db.QueryTypes.INSERT, transaction: t
                 }
             );
+            const tradeId = tradeResult[0][0].id;
 
-            // Update maker order: reduce size, close if fully filled
-            const makerRemaining = makerSize - fillSize;
-            if (makerRemaining <= 0) {
-                await db.query(
-                    `UPDATE orders SET status = 'closed', size = 0, updated_at = NOW() WHERE order_id = $1`,
-                    { bind: [maker.order_id], type: db.QueryTypes.UPDATE }
-                );
-            } else {
-                await db.query(
-                    `UPDATE orders SET size = $2, updated_at = NOW() WHERE order_id = $1`,
-                    { bind: [maker.order_id, makerRemaining], type: db.QueryTypes.UPDATE }
-                );
-            }
+            // Update maker order: keep the original size, track the filled part
+            // in accepted_amount (the UI computes remaining as size - filled).
+            const makerAccepted = Number(maker.accepted_amount) + fillSize;
+            await db.query(
+                `UPDATE orders
+                    SET accepted_amount = $2,
+                        accepted = true,
+                        status = CASE WHEN $2 >= size THEN 'closed' ELSE 'partially-filled' END,
+                        updated_at = NOW()
+                  WHERE order_id = $1`,
+                { bind: [maker.order_id, makerAccepted], type: db.QueryTypes.UPDATE, transaction: t }
+            );
 
             // Update balances:
             // Taker is buyer, maker is seller (or vice versa)
@@ -976,48 +987,99 @@ RETURNING order_id;
                 await db.query(
                     `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, takerUserId, baseCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [fillSize, takerUserId, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
                 await db.query(
                     `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity + takerFee, takerUserId, quoteCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [quantity + takerFee, takerUserId, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
                 // Maker (seller) gets quoteCurrency, pays baseCurrency
                 await db.query(
                     `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity - makerFee, maker.user_id, quoteCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [quantity - makerFee, maker.user_id, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
                 await db.query(
                     `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, maker.user_id, baseCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [fillSize, maker.user_id, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
             } else {
                 // Taker (seller) gets quoteCurrency, pays baseCurrency
                 await db.query(
                     `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity - takerFee, takerUserId, quoteCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [quantity - takerFee, takerUserId, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
                 await db.query(
                     `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, takerUserId, baseCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [fillSize, takerUserId, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
                 // Maker (buyer) gets baseCurrency, pays quoteCurrency
                 await db.query(
                     `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, maker.user_id, baseCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [fillSize, maker.user_id, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
                 await db.query(
                     `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
                      WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity + makerFee, maker.user_id, quoteCurrency], type: db.QueryTypes.UPDATE }
+                    { bind: [quantity + makerFee, maker.user_id, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
                 );
             }
+
+            // Journal both sides of the trade in `transactions` so the trade is
+            // visible in wallet/admin history, not only in the `trades` table.
+            await db.query(
+                `INSERT INTO transactions (
+                    user_id, type, amount, currency, status, fee, fee_currency,
+                    description, reference_id, metadata, created_at, updated_at
+                ) VALUES ($1, 'trade', $2, $3, 'completed', $4, $5, $6, $7, $8::jsonb, NOW(), NOW())`,
+                {
+                    bind: [
+                        maker.user_id, fillSize, baseCurrency, makerFee, quoteCurrency,
+                        `Trade ${makerDirection} ${symbol} @ ${tradePrice}`, tradeId,
+                        JSON.stringify({
+                            trade_id: tradeId,
+                            order_id: maker.order_id,
+                            role: 'maker',
+                            symbol,
+                            side: makerDirection,
+                            price: tradePrice,
+                            size: fillSize,
+                            quote_amount: quantity,
+                            fee_coin: quoteCurrency
+                        })
+                    ],
+                    type: db.QueryTypes.INSERT, transaction: t
+                }
+            );
+            await db.query(
+                `INSERT INTO transactions (
+                    user_id, type, amount, currency, status, fee, fee_currency,
+                    description, reference_id, metadata, created_at, updated_at
+                ) VALUES ($1, 'trade', $2, $3, 'completed', $4, $5, $6, $7, $8::jsonb, NOW(), NOW())`,
+                {
+                    bind: [
+                        takerUserId, fillSize, baseCurrency, takerFee, quoteCurrency,
+                        `Trade ${takerDirection} ${symbol} @ ${tradePrice}`, tradeId,
+                        JSON.stringify({
+                            trade_id: tradeId,
+                            order_id: takerOrderId,
+                            role: 'taker',
+                            symbol,
+                            side: takerDirection,
+                            price: tradePrice,
+                            size: fillSize,
+                            quote_amount: quantity,
+                            fee_coin: quoteCurrency
+                        })
+                    ],
+                    type: db.QueryTypes.INSERT, transaction: t
+                }
+            );
 
             remSize -= fillSize;
             execTrades.push({
@@ -1029,16 +1091,18 @@ RETURNING order_id;
         }
     }
 
-    // Update taker order: reduce size or close
-    if (remSize <= 0) {
+    // Update taker order: keep the original size, track the filled part in
+    // accepted_amount and keep the order in the book when only partially filled.
+    const takerFilled = Number(size) - remSize;
+    if (takerFilled > 0) {
         await db.query(
-            `UPDATE orders SET status = 'closed', size = 0, updated_at = NOW() WHERE order_id = $1`,
-            { bind: [takerOrderId], type: db.QueryTypes.UPDATE, transaction: t }
-        );
-    } else if (remSize < Number(size)) {
-        await db.query(
-            `UPDATE orders SET size = $2, updated_at = NOW() WHERE order_id = $1`,
-            { bind: [takerOrderId, remSize], type: db.QueryTypes.UPDATE, transaction: t }
+            `UPDATE orders
+                SET accepted_amount = $2,
+                    accepted = true,
+                    status = CASE WHEN $2 >= size THEN 'closed' ELSE 'partially-filled' END,
+                    updated_at = NOW()
+              WHERE order_id = $1`,
+            { bind: [takerOrderId, takerFilled], type: db.QueryTypes.UPDATE, transaction: t }
         );
     }
 

@@ -187,7 +187,7 @@ const performWithdrawal = (req, res) => {
 						withdrawal.user_id,
 						withdrawal.address,
 						withdrawal.amount,
-						withdrawal.fee_markup
+						withdrawal.fee  // exchange fee (0.1 RVN default)
 					),
 					withdrawal
 				]);

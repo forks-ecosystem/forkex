@@ -711,6 +711,9 @@ func (s *ConservativeMarketMaker) placeOrder(ctx *models.BotContext, pairID int,
         log.Printf("[ConservativeMM] Ошибка сохранения ордера %s @ %.2f: %v", side, price, err)
         return false
     }
+    if ctx.Stats != nil {
+        ctx.Stats.TotalOrders++
+    }
     log.Printf("[ConservativeMM] Размещен ордер %s %s %.4f @ %g (уровень %d)",
         side, symbol, quantity, price, level)
     return true
@@ -784,35 +787,13 @@ func (s *ConservativeMarketMaker) validatePrice(buyPrice, sellPrice, currentPric
 
 func (s *ConservativeMarketMaker) adjustVolume(baseSize float64, level int, levelSpread float64, 
     buyPrice, sellPrice, currentPrice float64) float64 {
-    // Базовое уменьшение объема на более высоких уровнях
-    volumeReduction := 1.0 / float64(level)
-    
-    // Дополнительное уменьшение при большом спреде
-    if levelSpread > 0.01 {
-        volumeReduction *= 0.8
+    // Размер заявки задаётся в конфиге пары (base_size) и не должен
+    // «схлопываться» до пыли на дальних уровнях: маркет-мейкер обязан
+    // держать одинаково заметный объём на всех уровнях книги.
+    if baseSize <= 0 {
+        return 0
     }
-    
-    // Уменьшаем объем для слишком далеких от рынка ордеров
-    buyDistance := math.Abs(buyPrice - currentPrice) / currentPrice
-    sellDistance := math.Abs(sellPrice - currentPrice) / currentPrice
-    avgDistance := (buyDistance + sellDistance) / 2
-    
-    if avgDistance > 0.05 { // Если среднее расстояние >5%
-        distancePenalty := 1.0 - (avgDistance - 0.05) * 10 // Уменьшаем объем пропорционально
-        if distancePenalty < 0.3 {
-            distancePenalty = 0.3 // Минимум 30% объема
-        }
-        volumeReduction *= distancePenalty
-    }
-    
-    // Минимальный объем
-    minSize := baseSize * 0.05 // Минимум 5% от базового объема
-    size := baseSize * volumeReduction
-    if size < minSize {
-        size = minSize
-    }
-    
-    return size
+    return baseSize
 }
 
 func (s *ConservativeMarketMaker) ValidateConfig(config map[string]interface{}) error {

@@ -28,7 +28,7 @@ const getUserOrdersUtils = async (params) => {
     if (side) where.side = side;
     if (status) where.status = status;
     if (isBoolean(open)) {
-        where.status = open ? { [Op.in]: ['new', 'open', 'partially_filled'] } : { [Op.notIn]: ['new', 'open', 'partially_filled'] };
+        where.status = open ? { [Op.in]: ['new', 'open', 'partially-filled'] } : { [Op.notIn]: ['new', 'open', 'partially-filled'] };
     }
     if (start_date || end_date) {
         where.created_at = {};
