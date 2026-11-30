@@ -62,4 +62,17 @@ UPDATE coins
        updated_at = NOW()
  WHERE symbol = 'usdt';
 
+-- В пилоте участвуют только LBTC, RVN и USDT. По остальным монетам нет
+-- ни рынков, ни мониторов депозитов, поэтому скрываем их и запрещаем
+-- депозиты/выводы, чтобы тестер не отправил средства в никуда.
+-- ETH оставляем в конфигурации (USDT использует сеть eth), но без
+-- депозитов/выводов самого ETH.
+UPDATE coins
+   SET status = false, allow_deposit = false, allow_withdrawal = false, updated_at = NOW()
+ WHERE symbol IN ('btc', 'gor', 'kas', 'sol', 'trump', 'trx', 'xht');
+
+UPDATE coins
+   SET allow_deposit = false, allow_withdrawal = false, updated_at = NOW()
+ WHERE symbol = 'eth';
+
 COMMIT;
