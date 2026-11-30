@@ -7,9 +7,30 @@
     },
     "strategy": {
         "symbols": [
-            {"symbol": "lbtc-rvn", "spread": 0.5, "order_size": 0.1, "min_price": 0.01, "max_price": 1.0, "levels": 3},
-            {"symbol": "rvn-usdt", "spread": 0.5, "order_size": 100, "min_price": 0.0005, "max_price": 0.002, "levels": 3},
-            {"symbol": "lbtc-usdt", "spread": 0.5, "order_size": 0.1, "min_price": 0.00005, "max_price": 0.0002, "levels": 3}
+            {
+                "symbol": "lbtc-rvn",
+                "spread": 0.5,
+                "order_size": 300,
+                "min_price": 0.01,
+                "max_price": 1.0,
+                "levels": 3
+            },
+            {
+                "symbol": "rvn-usdt",
+                "spread": 0.5,
+                "order_size": 1000,
+                "min_price": 0.0005,
+                "max_price": 0.002,
+                "levels": 3
+            },
+            {
+                "symbol": "lbtc-usdt",
+                "spread": 0.5,
+                "order_size": 1000,
+                "min_price": 5e-05,
+                "max_price": 0.0002,
+                "levels": 3
+            }
         ],
         "update_rate": "300s",
         "order_lifetime": "60s",

@@ -141,6 +141,9 @@ const AppFooter = ({
 									/>
 									<div className="footer-brand-text" style={{ paddingTop: '4px', fontSize: '1.6em', color: '#57b' }}>Forks Ecosystem</div>
 								</div>
+								<div className="footer-beta" style={{ paddingTop: '2px', fontSize: '0.9em', color: '#f0a020', fontWeight: 600, letterSpacing: '0.08em' }}>
+									* PILOT - BETA *
+								</div>
 								<div className="footer-txt">{constants.description || ''}</div>
 							</div>
 						</div>

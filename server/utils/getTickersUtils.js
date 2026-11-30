@@ -236,7 +236,7 @@ function generateRealisticMockTicker(symbol, pair) {
 	const basePrices = {
 		'btc': 95000,
 		'eth': 3200,
-		'lbtc': 0.0000955,
+		'lbtc': 0.00009017,
 		'sol': 175,
 		'trx': 0.27,
 		'gor': 0.001,

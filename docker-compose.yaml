@@ -33,7 +33,7 @@ services:
   # ─── Backend ───────────────────────────────────────────────
   api:
     container_name: forkex-api
-    image: forkex-api:v26
+    image: forkex-api:v27
     build:
       context: .
       dockerfile: Dockerfile
@@ -99,7 +99,7 @@ services:
   # ─── Frontend ──────────────────────────────────────────────
   web:
     container_name: forkex-web
-    image: forkex-web:v36
+    image: forkex-web:v37
     build:
       context: ./web
       dockerfile: docker/Dockerfile
