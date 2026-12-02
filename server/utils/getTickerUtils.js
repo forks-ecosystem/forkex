@@ -16,25 +16,31 @@ async function getTickerUtils(symbol) {
     }
 
     try {
-        // Находим pair_id по symbol
+        // Находим пару по биржевому символу (lbtc-usdt), а не по display-name
+        // (LBTC/USDT). В pairs.symbol хранится именно код пары.
+        const normalizedSymbol = String(symbol).toLowerCase().replace(/\//g, '-');
         const pair = await Pair.findOne({
-            where: { name: symbol, is_public: true }
+            where: { symbol: normalizedSymbol, is_public: true }
         });
-        
+
         if (!pair) {
             throw new Error(`Unknown symbol: ${symbol}`);
         }
 
         // Последний трейд
         const lastTrade = await Trade.findOne({
-            where: { symbol },
+            where: { symbol: normalizedSymbol },
             order: [['timestamp', 'DESC']],
             raw: true
         });
 
-        // Бест бид/аск из открытых ордеров
+        // Бест бид/аск из живых ордеров. partially-filled — это ещё не
+        // закрытая заявка, её остаток должен участвовать в стакане.
         const openOrders = await Order.findAll({
-            where: { pair_id: pair.id, status: 'open' },
+            where: {
+                pair_id: pair.id,
+                status: { [Op.in]: ['open', 'partially-filled'] }
+            },
             attributes: ['side', 'price'],
             raw: true
         });
@@ -53,7 +59,7 @@ async function getTickerUtils(symbol) {
 
         const trades24h = await Trade.findAll({
             where: {
-                symbol,
+                symbol: normalizedSymbol,
                 timestamp: { [Op.gte]: yesterday }
             },
             raw: true
@@ -119,14 +125,15 @@ async function getAllTickers() {
         });
 
         const tickers = {};
-        
+
         for (const pair of pairs) {
+            const pairSymbol = pair.symbol || String(pair.name || '').toLowerCase().replace('/', '-');
             try {
-                const ticker = await getTickerUtils(pair.name);
-                tickers[pair.name] = ticker;
+                const ticker = await getTickerUtils(pairSymbol);
+                tickers[pairSymbol] = ticker;
             } catch (error) {
-                console.error(`Error fetching ticker for ${pair.name}:`, error.message);
-                tickers[pair.name] = createEmptyTicker(pair.name);
+                console.error(`Error fetching ticker for ${pairSymbol}:`, error.message);
+                tickers[pairSymbol] = createEmptyTicker(pairSymbol);
             }
         }
         

@@ -2267,10 +2267,12 @@ formatTickerResponse(data) {
     return {
         symbol: String(data.symbol),
         open: num(data.open),
-        close: num(data.close),
+        close: num(data.close) || num(data.last),
         high: num(data.high),
         low: num(data.low),
         last: num(data.last),
+        bid: num(data.bid),
+        ask: num(data.ask),
         volume: num(data.volume),
         timestamp: ts
     };
