@@ -1611,8 +1611,17 @@ async getChart(from, to, symbol, resolution, opts = { additionalHeaders: null })
             const { sequelize } = require('../../db/models');
             const { QueryTypes } = Sequelize;
 
-            const resolutionSeconds = resolution === '1D' ? 86400 : resolution === '1W' ? 604800 : resolution === '1h' || resolution === '60' ? 3600 : resolution === '240' ? 14400 : resolution === '120' ? 7200 : resolution === '30' ? 1800 : resolution === '15' ? 900 : resolution === '5' ? 300 : resolution === '1' ? 60 : 86400;
-            const tfMap = { '1': '1m', '5': '5m', '15': '15m', '30': '30m', '60': '1h', '120': '2h', '240': '4h', '1D': '1d', '1W': '1w' };
+            const tfMap = {
+                '1': '1m', '1m': '1m',
+                '5': '5m', '5m': '5m',
+                '15': '15m', '15m': '15m',
+                '30': '30m', '30m': '30m',
+                '60': '1h', '1h': '1h',
+                '120': '2h', '2h': '2h',
+                '240': '4h', '4h': '4h',
+                '1D': '1d', '1d': '1d',
+                '1W': '1w', '1w': '1w'
+            };
             const tf = tfMap[resolution] || '5m';
 
             const candles = await sequelize.query(`
@@ -1628,14 +1637,19 @@ async getChart(from, to, symbol, resolution, opts = { additionalHeaders: null })
             });
 
             if (candles && candles.length > 0) {
-                return candles.map(c => ({
-                    time: Math.floor(new Date(c.open_time).getTime() / 1000),
-                    open: parseFloat(c.open),
-                    high: parseFloat(c.high),
-                    low: parseFloat(c.low),
-                    close: parseFloat(c.close),
-                    volume: parseFloat(c.volume || 0)
-                }));
+                return candles.map(c => {
+                    const ts = Number(c.open_time);
+                    return {
+                        time: Number.isFinite(ts)
+                            ? Math.floor(ts)
+                            : Math.floor(new Date(c.open_time).getTime() / 1000),
+                        open: parseFloat(c.open),
+                        high: parseFloat(c.high),
+                        low: parseFloat(c.low),
+                        close: parseFloat(c.close),
+                        volume: parseFloat(c.volume || 0)
+                    };
+                });
             }
         } catch (_) {}
 
@@ -1645,11 +1659,22 @@ async getChart(from, to, symbol, resolution, opts = { additionalHeaders: null })
             const { sequelize } = require('../../db/models');
             const { QueryTypes } = Sequelize;
 
-            const resolutionSeconds = resolution === '1D' ? 86400 : resolution === '1W' ? 604800 : resolution === '1h' || resolution === '60' ? 3600 : resolution === '240' ? 14400 : resolution === '120' ? 7200 : resolution === '30' ? 1800 : resolution === '15' ? 900 : resolution === '5' ? 300 : resolution === '1' ? 60 : 86400;
+            const tfSeconds = {
+                '1': 60, '1m': 60,
+                '5': 300, '5m': 300,
+                '15': 900, '15m': 900,
+                '30': 1800, '30m': 1800,
+                '60': 3600, '1h': 3600,
+                '120': 7200, '2h': 7200,
+                '240': 14400, '4h': 14400,
+                '1D': 86400, '1d': 86400,
+                '1W': 604800, '1w': 604800
+            };
+            const resolutionSeconds = tfSeconds[resolution] || 86400;
 
             const trades = await sequelize.query(`
                 SELECT
-                    date_trunc('minute', created_at) - interval '1 minute' * (EXTRACT(MINUTE FROM created_at)::int % :tf_min) AS bucket,
+                    to_timestamp(floor(extract(epoch FROM created_at) / :tf_sec) * :tf_sec) AS bucket,
                     (array_agg(price ORDER BY created_at ASC))[1] AS open,
                     MAX(price) AS high,
                     MIN(price) AS low,
@@ -1662,19 +1687,30 @@ async getChart(from, to, symbol, resolution, opts = { additionalHeaders: null })
                 GROUP BY bucket
                 ORDER BY bucket ASC
             `, {
-                replacements: { symbol, tf_min: resolutionSeconds / 60, from: Number(from), to: Number(to) },
+                replacements: { symbol, tf_sec: resolutionSeconds, from: Number(from), to: Number(to) },
                 type: QueryTypes.SELECT
             });
 
             if (trades && trades.length > 0) {
-                return trades.map(t => ({
-                    time: Math.floor(new Date(t.bucket).getTime() / 1000),
-                    open: parseFloat(t.open),
-                    high: parseFloat(t.high),
-                    low: parseFloat(t.low),
-                    close: parseFloat(t.close),
-                    volume: parseFloat(t.volume || 0)
-                }));
+                return trades.map(t => {
+                    let time;
+                    if (t.bucket instanceof Date) {
+                        time = Math.floor(t.bucket.getTime() / 1000);
+                    } else {
+                        const ts = Number(t.bucket);
+                        time = Number.isFinite(ts)
+                            ? Math.floor(ts)
+                            : Math.floor(new Date(t.bucket).getTime() / 1000);
+                    }
+                    return {
+                        time,
+                        open: parseFloat(t.open),
+                        high: parseFloat(t.high),
+                        low: parseFloat(t.low),
+                        close: parseFloat(t.close),
+                        volume: parseFloat(t.volume || 0)
+                    };
+                });
             }
         } catch (_) {}
 

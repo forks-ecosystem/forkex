@@ -11,7 +11,8 @@ const { getPairsFromDB } = require('../services/pairs');
 const { 
     getChartFromExternalAPI, 
     generateMockChartData,
-    getKaspaChartData 
+    getKaspaChartData,
+    convertPeriodToResolution
 } = require('../services/charts');
 
 const getPairs = async (req, res) => {
@@ -361,18 +362,36 @@ const getMiniCharts = async (req, res) => {
         // Обрабатываем каждый ассет параллельно
         await Promise.all(assetsArray.map(async (asset) => {
             try {
-                // 1. Пробуем получить данные из внешнего API
-                let chartData = await getChartFromExternalAPI(
-                    asset, 
-                    quoteValue, 
-                    periodValue, 
-                    fromValue, 
-                    toValue
-                );
-                
+                const symbol = `${asset.toLowerCase()}-${quoteValue.toLowerCase()}`;
+                const fromTs = fromValue || Math.floor(Date.now() / 1000) - 86400;
+                const toTs = toValue || Math.floor(Date.now() / 1000);
+                let chartData = [];
+
+                // Для пар, которые обслуживает этот инстанс, читаем локальные
+                // trades/candles. Внешний HollaEx не знает lbtc-rvn и rvn-usdt
+                // и возвращал для них пустой массив.
+                if (toolsLib.subscribedToPair(symbol)) {
+                    chartData = await toolsLib.getChart(
+                        fromTs,
+                        toTs,
+                        symbol,
+                        convertPeriodToResolution(periodValue)
+                    );
+                } else {
+                    chartData = await getChartFromExternalAPI(
+                        asset,
+                        quoteValue,
+                        periodValue,
+                        fromValue,
+                        toValue
+                    );
+                }
+
                 // Для мини-графика берем последние 24 точки
-                result[asset.toLowerCase()] = chartData.length > 0 ? chartData.slice(-24) : [];
-                
+                result[asset.toLowerCase()] = Array.isArray(chartData) && chartData.length > 0
+                    ? chartData.slice(-24)
+                    : [];
+
             } catch (error) {
                 console.error(`Error processing ${asset}:`, error);
                 result[asset.toLowerCase()] = [];

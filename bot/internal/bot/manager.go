@@ -40,6 +40,7 @@ type Database interface {
     Querier
     Pinger
     Closer
+    Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // Rows интерфейс для работы с результатами запроса

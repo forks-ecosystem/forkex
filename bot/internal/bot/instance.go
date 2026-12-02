@@ -4,6 +4,7 @@ import (
     "context"
     "fmt"
     "log"
+    "runtime/debug"
     "sync"
     "time"
     "github.com/ixbaseANT/bot/internal/models"
@@ -164,7 +165,7 @@ func (b *BotInstance) run() {
 func (b *BotInstance) executeCycle() {
     defer func() {
         if r := recover(); r != nil {
-            log.Printf("❌ CYCLE PANIC (bot %d): %v", b.data.Config.ID, r)
+            log.Printf("❌ CYCLE PANIC (bot %d): %v\n%s", b.data.Config.ID, r, debug.Stack())
         }
     }()
     b.mu.Lock()

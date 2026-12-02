@@ -16,6 +16,10 @@ func (d *pgxDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.Comma
     return d.pool.Exec(ctx, sql, args...)
 }
 
+func (d *pgxDB) Begin(ctx context.Context) (pgx.Tx, error) {
+    return d.pool.Begin(ctx)
+}
+
 func (d *pgxDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
     return d.pool.Query(ctx, sql, args...)
 }

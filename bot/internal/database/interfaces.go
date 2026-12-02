@@ -21,10 +21,15 @@ type Closer interface {
     Close()
 }
 
+type Beginner interface {
+    Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 type Database interface {
     Querier
     Pinger
     Closer
+    Beginner
 }
 
 // Если хочешь полную независимость от pgx  определяй свои Rows/Row здесь же

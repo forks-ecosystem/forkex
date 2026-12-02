@@ -2,10 +2,12 @@
 package counter_liquidity
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/ixbaseANT/bot/internal/bot/order"
@@ -133,10 +135,13 @@ func (s *CounterLiquidity) Execute(ctx *models.BotContext) error {
 		return nil
 	}
 
-	// 4. Выбираем сторону и маркетабельную цену за пределами лучшей заявки
+	// 4. Выбираем сторону и маркетабельную цену за пределами лучшей заявки.
+	// Вероятность покупки корректируется по балансу базовой монеты, иначе
+	// случайный поток сделок может истощить счёт тейкера.
+	buyProb := s.inventoryAdjustedBuyProbability(ctx, symbol, buyProbability)
 	side := "buy"
 	price := bestAsk * (1 + aggressiveness)
-	if s.rand.Float64() >= buyProbability {
+	if s.rand.Float64() >= buyProb {
 		side = "sell"
 		price = bestBid * (1 - aggressiveness)
 	}
@@ -177,6 +182,42 @@ func (s *CounterLiquidity) Execute(ctx *models.BotContext) error {
 
 	s.lastAttempt = now
 	return nil
+}
+
+// inventoryAdjustedBuyProbability держит баланс базовой монеты около цели:
+// ниже цели покупаем чаще, выше — продаём чаще. Работает только при заданном
+// параметре target_base_balance.
+func (s *CounterLiquidity) inventoryAdjustedBuyProbability(
+	ctx *models.BotContext,
+	symbol string,
+	baseProb float64,
+) float64 {
+	target := s.getConfigValue(ctx, "target_base_balance", 0)
+	if target <= 0 || ctx.DB == nil {
+		return baseProb
+	}
+
+	base := strings.ToLower(strings.TrimSpace(symbol))
+	if idx := strings.IndexAny(base, "-/"); idx > 0 {
+		base = base[:idx]
+	}
+
+	var balance float64
+	err := ctx.DB.QueryRow(context.Background(),
+		`SELECT balance FROM balances WHERE user_id = $1 AND currency = $2`,
+		ctx.BotUserID, base).Scan(&balance)
+	if err != nil {
+		return baseProb
+	}
+
+	switch {
+	case balance < target*0.95:
+		return 0.85
+	case balance > target*1.05:
+		return 0.15
+	default:
+		return baseProb
+	}
 }
 
 func (s *CounterLiquidity) cancelStaleOrders(ctx *models.BotContext, ttlSeconds int) {

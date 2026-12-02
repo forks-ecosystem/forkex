@@ -140,16 +140,15 @@ func (s *ConservativeMarketMaker) Execute(ctx *models.BotContext) error {
     log.Printf("[ConservativeMM] ====== ЦИКЛ МАРКЕТ-МЕЙКЕРА %s =====", symbol)
     log.Printf("[ConservativeMM] Текущая цена: %g", currentPrice)
 
-    // 1. Пересоздаём книгу: отменяем все активные заявки, чтобы не накапливать
-    //    старые уровни (иначе книга перекручивается: bestBid > bestAsk)
-    s.rebuildOrderBook(ctx)
-    
+    // 1. Сверяем книгу: неизменные уровни оставляем, устаревшие отменяем,
+    //    недостающие выставляем. Полная отмена каждый цикл больше не нужна.
+    //
     // 2. ПРОВЕРЯЕМ ИСПОЛНЕНИЕ СО СТАКАНОМ — ОТКЛЮЧЕНО: MM не исполняет свои
     //    ордера сам (это создавало фейковые сделки taker_id=0). Реальное
     //    исполнение ордеров MM идёт только через matching engine.
     // s.checkExecutionWithOrderBook(ctx, snapshot)
     
-    // 3. Размещаем новые ордера с учетом анализа
+    // 3. Размещаем/оставляем ордера с учетом анализа
     s.placeSmartOrders(ctx, snapshot, conditions)
     
     // 5. Логируем статистику

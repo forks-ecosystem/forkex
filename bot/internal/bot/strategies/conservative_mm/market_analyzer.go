@@ -61,7 +61,9 @@ func (ma *MarketAnalyzer) Analyze(pairID int, symbol string) (*MarketConditions,
 }
 
 func (ma *MarketAnalyzer) analyzeTrend(candles []market.Candle) TrendDirection {
-	if len(candles) < 5 {
+	// Нужно минимум 6 свечей: пять последних закрытий сравниваем
+	// с пятью предыдущими. При len=5 обращение candles[-1] вызывало панику.
+	if len(candles) < 6 {
 		return TrendSideways
 	}
 

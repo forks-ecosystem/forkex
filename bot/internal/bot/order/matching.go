@@ -2,7 +2,6 @@ package order
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -58,6 +57,8 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 	executionPrice := 0.0
 	trades := 0
 
+	makerFeeRate, takerFeeRate := r.pairFeeRates(ctx, orderData.PairID)
+
 	resting, err := r.loadRestingOrders(ctx, orderData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load resting orders: %v", err)
@@ -74,7 +75,7 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 		if !r.decrementRestingOrder(ctx, rest, matched) {
 			continue
 		}
-		if err := r.insertMatchedTrade(rest, orderData, matched, rest.Price, time.Now()); err != nil {
+		if err := r.insertMatchedTrade(rest, orderData, matched, rest.Price, time.Now(), makerFeeRate, takerFeeRate); err != nil {
 			log.Printf("[Matching] Failed to insert trade: %v", err)
 			continue
 		}
@@ -226,9 +227,42 @@ func (r *OrderRepository) finalizeTakerOrder(ctx context.Context, orderID, statu
 	}
 }
 
-// insertMatchedTrade записывает реальную двустороннюю сделку:
-// maker — встречная (пассивная) заявка, taker — маркетабельный ордер.
-func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, price float64, now time.Time) error {
+// pairFeeRates читает комиссии пары. При ошибке использует безопасные
+// значения по умолчанию, чтобы бот не останавливал торговлю.
+func (r *OrderRepository) pairFeeRates(ctx context.Context, pairID int) (float64, float64) {
+	var maker, taker float64
+	err := r.db.QueryRow(ctx,
+		`SELECT maker_fees, taker_fees FROM pairs WHERE id = $1`, pairID).Scan(&maker, &taker)
+	if err != nil {
+		log.Printf("[Matching] Failed to load fees for pair %d: %v — using 0.05%%/0.1%%", pairID, err)
+		return 0.0005, 0.001
+	}
+	return maker, taker
+}
+
+// applyBalanceDelta меняет balance и available одной строки баланса.
+// Если строки нет — это ошибка: сделка должна откатиться, а не потерять деньги.
+func (r *OrderRepository) applyBalanceDelta(ctx context.Context, tx pgx.Tx, userID int, currency string, delta float64) error {
+	if delta == 0 {
+		return nil
+	}
+	res, err := tx.Exec(ctx,
+		`UPDATE balances
+		 SET balance = balance + $1, available = available + $1, updated_at = NOW()
+		 WHERE user_id = $2 AND currency = $3`,
+		delta, userID, currency)
+	if err != nil {
+		return fmt.Errorf("balance update failed for user %d %s: %w", userID, currency, err)
+	}
+	if res.RowsAffected() != 1 {
+		return fmt.Errorf("balance row missing for user %d currency %s", userID, currency)
+	}
+	return nil
+}
+
+// insertMatchedTrade записывает реальную двустороннюю сделку и рассчитывает
+// балансы maker/taker в одной транзакции. Свечи обновляет триггер БД.
+func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, price float64, now time.Time, makerFeeRate, takerFeeRate float64) error {
 	ctx := context.Background()
 
 	makerUUID, err := uuid.Parse(maker.OrderID)
@@ -241,9 +275,18 @@ func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, p
 	}
 
 	tradeValue := price * quantity
-	makerFee := tradeValue * 0.001 // 0.1%
-	takerFee := tradeValue * 0.002 // 0.2%
+	makerFee := tradeValue * makerFeeRate
+	takerFee := tradeValue * takerFeeRate
+	baseCoin := baseCoinForSymbol(taker.Symbol)
 	quoteCoin := quoteCoinForSymbol(taker.Symbol)
+	makerUserID := effectiveUserID(maker.UserID, maker.BotUserID)
+	takerUserID := effectiveUserID(taker.UserID, taker.BotUserID)
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin trade transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	query := `
 		INSERT INTO trades (
@@ -264,67 +307,60 @@ func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, p
 	`
 
 	var tradeID int
-	err = r.db.QueryRow(ctx, query,
+	err = tx.QueryRow(ctx, query,
 		taker.Side, taker.Symbol, quantity, price,
 		makerUUID, takerUUID, now,
 		makerFee, takerFee,
 		quoteCoin, quoteCoin,
-		true, maker.BotUserID, taker.BotUserID,
+		true, makerUserID, takerUserID,
 		1, 1,
 		taker.PairID, now, now,
-		quantity, taker.Side,
+		tradeValue, taker.Side,
 	).Scan(&tradeID)
-
 	if err != nil {
-		return fmt.Errorf("failed to record trade: %v", err)
+		return fmt.Errorf("failed to record trade: %w", err)
+	}
+
+	if taker.Side == "buy" {
+		// Taker покупает base, платит quote + taker fee.
+		if err := r.applyBalanceDelta(ctx, tx, takerUserID, baseCoin, quantity); err != nil {
+			return err
+		}
+		if err := r.applyBalanceDelta(ctx, tx, takerUserID, quoteCoin, -(tradeValue + takerFee)); err != nil {
+			return err
+		}
+		// Maker продаёт base, получает quote - maker fee.
+		if err := r.applyBalanceDelta(ctx, tx, makerUserID, quoteCoin, tradeValue-makerFee); err != nil {
+			return err
+		}
+		if err := r.applyBalanceDelta(ctx, tx, makerUserID, baseCoin, -quantity); err != nil {
+			return err
+		}
+	} else {
+		// Taker продаёт base, получает quote - taker fee.
+		if err := r.applyBalanceDelta(ctx, tx, takerUserID, quoteCoin, tradeValue-takerFee); err != nil {
+			return err
+		}
+		if err := r.applyBalanceDelta(ctx, tx, takerUserID, baseCoin, -quantity); err != nil {
+			return err
+		}
+		// Maker покупает base, платит quote + maker fee.
+		if err := r.applyBalanceDelta(ctx, tx, makerUserID, baseCoin, quantity); err != nil {
+			return err
+		}
+		if err := r.applyBalanceDelta(ctx, tx, makerUserID, quoteCoin, -(tradeValue + makerFee)); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("failed to commit trade #%d: %w", tradeID, err)
 	}
 
 	log.Printf("[Matching] REAL TRADE #%d: %s %.8f %s @ %.8f (maker #%d, taker #%d)",
-		tradeID, taker.Side, quantity, taker.Symbol, price, maker.BotUserID, taker.BotUserID)
-
-	r.updateCandle5m(ctx, taker.PairID, price, quantity, now)
+		tradeID, taker.Side, quantity, taker.Symbol, price, makerUserID, takerUserID)
 
 	return nil
-}
-
-// updateCandle5m обновляет текущую 5-минутную свечу пары после реальной сделки,
-// чтобы терминальный график оставался живым.
-func (r *OrderRepository) updateCandle5m(ctx context.Context, pairID int, price, size float64, now time.Time) {
-	bucket := now.Truncate(5 * time.Minute).Unix()
-
-	var id int
-	var open, high, low, close_, volume float64
-	err := r.db.QueryRow(ctx,
-		`SELECT id, open, high, low, close, volume FROM candles
-		 WHERE pair_id = $1 AND timeframe = '5m' AND timestamp = $2`,
-		pairID, bucket).Scan(&id, &open, &high, &low, &close_, &volume)
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Printf("[Matching] Failed to read candle for pair %d: %v", pairID, err)
-			return
-		}
-		_, err = r.db.Exec(ctx,
-			`INSERT INTO candles (pair_id, timeframe, timestamp, open, high, low, close, volume)
-			 VALUES ($1, '5m', $2, $3, $3, $3, $3, $4)`,
-			pairID, bucket, price, size)
-		if err != nil {
-			log.Printf("[Matching] Failed to insert candle for pair %d: %v", pairID, err)
-		}
-		return
-	}
-	if price > high {
-		high = price
-	}
-	if price < low {
-		low = price
-	}
-	_, err = r.db.Exec(ctx,
-		`UPDATE candles SET high = $1, low = $2, close = $3, volume = $4
-		 WHERE id = $5`,
-		high, low, price, volume+size, id)
-	if err != nil {
-		log.Printf("[Matching] Failed to update candle %d: %v", id, err)
-	}
 }
 
 // baseCoinForSymbol извлекает базовую монету из символа пары
@@ -354,4 +390,13 @@ func quoteCoinForSymbol(symbol string) string {
 		}
 	}
 	return s
+}
+
+// effectiveUserID возвращает user_id заявки, откатываясь к bot_user_id
+// для старых записей, где user_id мог быть не заполнен.
+func effectiveUserID(userID, botUserID int) int {
+	if userID != 0 {
+		return userID
+	}
+	return botUserID
 }
