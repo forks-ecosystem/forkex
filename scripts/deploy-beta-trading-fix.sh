@@ -39,6 +39,18 @@ do
     'psql -U "$DB_USERNAME" -d "$DB_NAME" -v ON_ERROR_STOP=1' < "$f"
 done
 
+echo "== lock reconciler =="
+if systemctl list-unit-files 2>/dev/null | grep -q '^fx-reconcile-locks.timer'; then
+  if systemctl is-active --quiet fx-reconcile-locks.timer; then
+    echo "fx-reconcile-locks.timer: active"
+  else
+    echo "WARN: fx-reconcile-locks.timer exists but is not active" >&2
+  fi
+else
+  echo "WARN: fx-reconcile-locks.timer is not installed;" >&2
+  echo "      balances.locked will not reconcile after trades." >&2
+fi
+
 echo "== 3/5 images =="
 $COMPOSE build api bot
 
@@ -57,7 +69,9 @@ $COMPOSE exec -T postgres sh -c \
 SELECT 'beta-taker user: ' || count(*) FROM users WHERE email = 'beta-taker@forks.life';
 SELECT 'taker configs: ' || count(*) FROM bot_configs WHERE strategy->>'code_name' = 'counter_liquidity';
 SELECT 'candle trigger: ' || count(*) FROM pg_trigger WHERE tgname = 'fx_trades_upsert_candles_trg';
-SELECT 'pairs: ' || string_agg(symbol, ', ' ORDER BY symbol) FROM pairs WHERE symbol IN ('lbtc-usdt','lbtc-rvn','rvn-usdt');
+SELECT 'fx_apply_locks: ' || count(*) FROM pg_proc WHERE proname = 'fx_apply_locks';
+SELECT 'fx_order_locks view: ' || count(*) FROM pg_views WHERE viewname = 'fx_order_locks';
+SELECT 'pairs: ' || COALESCE(string_agg(symbol, ', ' ORDER BY symbol), '(none)') FROM pairs WHERE symbol IN ('lbtc-usdt','lbtc-rvn','rvn-usdt');
 SQL
 
 $COMPOSE ps api bot

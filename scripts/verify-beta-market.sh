@@ -62,6 +62,10 @@ WHERE u.email = 'beta-taker@forks.life'
   AND b.currency IN ('lbtc', 'rvn', 'usdt')
 ORDER BY b.currency;
 
+\echo '== lock reconciler =='
+SELECT 'fx_apply_locks functions: ' || count(*) FROM pg_proc WHERE proname = 'fx_apply_locks';
+SELECT 'fx_order_locks views: ' || count(*) FROM pg_views WHERE viewname = 'fx_order_locks';
+
 \echo '== lock drift (expected: no rows) =='
 SELECT b.user_id, b.currency, b.balance, b.available, b.locked,
        b.available + b.locked - b.balance AS drift
