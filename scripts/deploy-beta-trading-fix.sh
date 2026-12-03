@@ -80,6 +80,19 @@ SELECT 'candle trigger: ' || count(*) FROM pg_trigger WHERE tgname = 'fx_trades_
 SELECT 'fx_apply_locks: ' || count(*) FROM pg_proc WHERE proname = 'fx_apply_locks';
 SELECT 'fx_order_locks view: ' || count(*) FROM pg_views WHERE viewname = 'fx_order_locks';
 SELECT 'pairs: ' || COALESCE(string_agg(symbol, ', ' ORDER BY symbol), '(none)') FROM pairs WHERE symbol IN ('lbtc-usdt','lbtc-rvn','rvn-usdt');
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM users WHERE email = 'beta-taker@forks.life') THEN
+    RAISE EXCEPTION 'beta-taker user missing: create a bot user before running this script';
+  END IF;
+  IF (SELECT count(*) FROM bot_configs WHERE strategy->>'code_name' = 'counter_liquidity') < 3 THEN
+    RAISE EXCEPTION 'expected 3 counter_liquidity configs';
+  END IF;
+  IF (SELECT count(*) FROM pairs WHERE symbol IN ('lbtc-usdt','lbtc-rvn','rvn-usdt')) < 3 THEN
+    RAISE EXCEPTION 'expected pairs lbtc-usdt, lbtc-rvn and rvn-usdt';
+  END IF;
+END $$;
 SQL
 
 $COMPOSE ps api bot
