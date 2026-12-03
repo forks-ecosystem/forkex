@@ -59,6 +59,8 @@ SELECT 4, 100, 0, 'rvn', 'rvn', 'withdrawal', NOW(), NOW()
 
 UPDATE coins
    SET description = 'USDT (ERC-20, Ethereum mainnet) only. BSC/BEP20 is not supported.',
+       standard = 'ERC20',
+       network = 'eth',
        updated_at = NOW()
  WHERE symbol = 'usdt';
 

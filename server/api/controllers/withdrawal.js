@@ -7,9 +7,12 @@ const { ROLES } = require('../../constants');
 const { USER_NOT_FOUND, API_KEY_NOT_PERMITTED } = require('../../messages');
 const { errorMessageConverter } = require('../../utils/conversion');
 const { isEmail } = require('validator');
+const { computeExchangeFee } = require('../../utils/withdrawalFee');
 
 const getWithdrawalFee = (req, res) => {
 	const currency = req.swagger.params.currency.value;
+	const network = req.swagger.params.network?.value || null;
+	const amount = Number(req.swagger.params.amount?.value || 0) || 0;
 
 	if (!toolsLib.subscribedToCoin(currency)) {
 		loggerWithdrawals.error(
@@ -21,7 +24,24 @@ const getWithdrawalFee = (req, res) => {
 	}
 
 	try {
-		return res.json({ fee: toolsLib.getKitCoin(currency).withdrawal_fee });
+		const coin = toolsLib.getKitCoin(currency);
+		let fee;
+		if (currency === 'lbtc') {
+			// Тариф LBTC — процент от суммы с полом `min`; та же формула,
+			// что и в validateWithdrawal/performWithdrawal.
+			fee = computeExchangeFee({
+				amount,
+				withdrawalFee: coin.withdrawal_fee,
+				withdrawalFees: coin.withdrawal_fees
+			});
+		} else if (network && coin.withdrawal_fees?.[network]) {
+			fee = Number(coin.withdrawal_fees[network].value) || 0;
+		} else {
+			fee = Number(coin.withdrawal_fee) || 0;
+		}
+		// Swagger ожидает number: NUMERIC из БД приходит строкой, из-за чего
+		// ответ падал на валидации.
+		return res.json({ fee });
 	} catch (err) {
 		loggerWithdrawals.error(
 			req.uuid,
