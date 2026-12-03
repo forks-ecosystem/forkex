@@ -61,6 +61,16 @@ UPDATE coins
    SET description = 'USDT (ERC-20, Ethereum mainnet) only. BSC/BEP20 is not supported.',
        standard = 'ERC20',
        network = 'eth',
+       -- Сеть в БД называется `eth`, а старый конфиг HollaEx хранил тариф
+       -- под ключом `erc20`. Дублируем тариф под оба имени, чтобы UI
+       -- (withdrawal_fees[network]) и API (withdrawal_fees[currency])
+       -- показывали и списывали одну и ту же сумму.
+       withdrawal_fee = 1,
+       withdrawal_fees = jsonb_set(
+           jsonb_set(COALESCE(withdrawal_fees, '{}'::jsonb), '{eth}',
+                     '{"value": 1, "symbol": "usdt"}'::jsonb),
+           '{erc20}', '{"value": 1, "symbol": "usdt"}'::jsonb
+       ),
        updated_at = NOW()
  WHERE symbol = 'usdt';
 
