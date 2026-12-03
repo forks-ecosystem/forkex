@@ -30,6 +30,8 @@ const getCoinsFromDB = async () => {
             allow_deposit: coin.allow_deposit,
             allow_withdrawal: coin.allow_withdrawal,
             network: coin.network,
+            standard: coin.standard,
+            description: coin.description,
             meta: coin.meta,
             type: coin.type,
             is_risky: coin.is_risky,
