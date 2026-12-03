@@ -62,25 +62,29 @@ async function processWithdrawal(userId, address, amount, exchangeFee = 0) {
 		amount: Math.round(amountNum * BASE),
 	});
 	const networkFeeNum = (Number(feeBase) || 0) / BASE;
-	const totalFee = networkFeeNum + exchangeFeeNum;
 
-	// 2. Дебет баланса пользователя (amount + network fee + exchange fee).
+	// 2. Дебет баланса пользователя. Как и в LBTC/USDT, пользователь платит
+	//    только тариф биржи: сетевую комиссию биржа покрывает из него. Раньше
+	//    здесь списывалось amount + networkFee + exchangeFee, хотя
+	//    validateWithdrawal проверял только amount + exchangeFee — при точном
+	//    балансе транзакция уходила в сеть, а дебет падал.
+	const debit = amountNum + exchangeFeeNum;
 	const upd = await sequelize.query(
 		`UPDATE balances SET balance = balance - :total, available = available - :total, updated_at = NOW()
 		 WHERE user_id = :userId AND currency = :currency AND (balance - :total) >= 0`,
-		{ replacements: { total: amountNum + totalFee, userId, currency: CURRENCY }, type: QueryTypes.UPDATE }
+		{ replacements: { total: debit, userId, currency: CURRENCY }, type: QueryTypes.UPDATE }
 	);
 	// sequelize.query для UPDATE возвращает [rows, rowCount] (rowCount — число, не объект)
 	const rowCount = (typeof upd[1] === 'number') ? upd[1] : (upd[1] && upd[1].rowCount) || 0;
 	if (rowCount !== 1) {
-		throw new Error(`balance debit for user ${userId} touched ${rowCount} rows, expected 1 (need ${amountNum + totalFee} RVN)`);
+		throw new Error(`balance debit for user ${userId} touched ${rowCount} rows, expected 1 (need ${debit} RVN)`);
 	}
 
-	// 3. Запись транзакции.
+	// 3. Запись транзакции. Комиссия — тариф биржи в RVN.
 	await sequelize.query(
 		`INSERT INTO transactions (user_id, type, amount, currency, status, fee, fee_currency, description, reference_id, tx_hash, address, network, metadata, created_at, updated_at)
-		 VALUES (:userId, 'withdrawal', :amount, :currency, 'completed', :fee, :currency, 'On-chain RVN withdrawal', NULL, :txid, :address, 'rvn', '{}', NOW(), NOW())`,
-		{ replacements: { userId, amount: amountNum, currency: CURRENCY, fee: totalFee, txid, address }, type: QueryTypes.INSERT }
+		 VALUES (:userId, 'withdrawal', :amount, :currency, 'completed', :fee, :currency, 'On-chain RVN withdrawal', NULL, :txid, :address, 'rvn', :metadata, NOW(), NOW())`,
+		{ replacements: { userId, amount: amountNum, currency: CURRENCY, fee: exchangeFeeNum, txid, address, metadata: JSON.stringify({ network_fee: networkFeeNum }) }, type: QueryTypes.INSERT }
 	);
 
 	// 4. Запись в withdrawals (для админ-панели). Обходим fx_withdrawal_guard
@@ -89,12 +93,12 @@ async function processWithdrawal(userId, address, amount, exchangeFee = 0) {
 	await sequelize.query(
 		`INSERT INTO withdrawals (user_id, coin_id, amount, status, address, tx_hash, fee, network_fee, exchange_fee, created_at, updated_at)
 		 VALUES (:userId, 33, :amount, 'completed', :address, :txid, :fee, :networkFee, :exchangeFee, NOW(), NOW())`,
-		{ replacements: { userId, amount: amountNum, address, txid, fee: totalFee, networkFee: networkFeeNum, exchangeFee: exchangeFeeNum }, type: QueryTypes.INSERT }
+		{ replacements: { userId, amount: amountNum, address, txid, fee: exchangeFeeNum, networkFee: networkFeeNum, exchangeFee: exchangeFeeNum }, type: QueryTypes.INSERT }
 	);
 
 	return {
 		transaction_id: txid,
-		fee: totalFee,
+		fee: exchangeFeeNum,
 		network_fee: networkFeeNum,
 		exchange_fee: exchangeFeeNum
 	};
