@@ -25,6 +25,14 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 git fetch "$REMOTE"
+if git rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null; then
+  ahead="$(git rev-list --count "$REMOTE/$BRANCH..$BRANCH")"
+  if [ "$ahead" -gt 0 ]; then
+    echo "ERROR: local branch $BRANCH has $ahead commit(s) not on $REMOTE/$BRANCH." >&2
+    echo "       Back them up before deploying; refusing to overwrite." >&2
+    exit 1
+  fi
+fi
 git checkout -B "$BRANCH" "$REMOTE/$BRANCH"
 git log --oneline -1
 
