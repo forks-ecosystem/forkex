@@ -33,7 +33,7 @@ services:
   # ─── Backend ───────────────────────────────────────────────
   api:
     container_name: forkex-api
-    image: forkex-api:v30
+    image: forkex-api:v32
     build:
       context: .
       dockerfile: Dockerfile
@@ -45,8 +45,13 @@ services:
       - WS_ENABLED=false
       - WS_URL=ws://websocket:10011/stream
       - NETWORK_URL=${NETWORK_URL}
+      - USDT_CUSTOMER_KEYS_DIR=/var/lib/forkex/usdt-keys
     extra_hosts:
       - host.docker.internal:host-gateway
+    volumes:
+      # Ключи депозитных адресов USDT: API пишет, sweep-скрипт читает.
+      # Каталог на хосте — 0700 uid 999, снаружи контейнера недоступен.
+      - /etc/lbtc-ops/wallet-backups/api:/var/lib/forkex/usdt-keys
     ports:
       - 10010:10010
     networks:

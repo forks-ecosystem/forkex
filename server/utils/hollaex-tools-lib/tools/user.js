@@ -1854,11 +1854,38 @@ const createUserCryptoAddressByKitId = async (kitId, crypto, opts = {
 	const user = await getModel('user').findOne({ where: { id: kitId } });
 	if (!user) throw new Error(USER_NOT_FOUND);
 
+	const currency = String(crypto).toLowerCase();
+	// Сеть монеты для user_wallets/users.crypto_wallet. USDT/XHT живут в
+	// Ethereum mainnet (network='eth'), а не в 'main': веб-клиент запрашивает
+	// адрес именно по сети монеты, иначе депозитный экран пустой.
+	const network_name = opts?.network || ({
+		rvn: 'rvn',
+		lbtc: 'lbtc',
+		usdt: 'eth',
+		xht: 'eth',
+	}[currency] || 'main');
+
+	// Для EVM-монет ключ нужен бирже, чтобы sweep'ать депозиты, но клиенту он
+	// не нужен. Раньше privateKey/mnemonic возвращались в ответе API и нигде
+	// не сохранялись — адрес становился неотчуждаемым для биржи.
+	if ((currency === 'usdt' || currency === 'xht') && result.privateKey) {
+		const { saveDepositKey } = require('../../../wallets/deposit-key-store');
+		saveDepositKey({
+			userId: kitId,
+			currency,
+			address: result.address,
+			privateKey: result.privateKey,
+			publicKey: result.publicKey,
+			mnemonic: result.mnemonic,
+		});
+		result = { ...result, privateKey: '', publicKey: '', mnemonic: '' };
+	}
+
 	const crypto_wallet = user.crypto_wallet || {};
 	if (!crypto_wallet[crypto]) {
 		crypto_wallet[crypto] = {};
 	}
-	crypto_wallet[crypto][opts?.network || 'main'] = result.address;
+	crypto_wallet[crypto][network_name] = result.address;
 
 	await getModel('sequelize').query(
 		'UPDATE users SET crypto_wallet = crypto_wallet || :wallet::jsonb WHERE id = :id',
@@ -1866,10 +1893,6 @@ const createUserCryptoAddressByKitId = async (kitId, crypto, opts = {
 	);
 
 	try {
-		const network_name = opts?.network || ({
-			rvn: 'rvn',
-			lbtc: 'lbtc',
-		}[String(crypto).toLowerCase()] || 'main');
 		await getModel('sequelize').query(
 			`INSERT INTO user_wallets (user_id, currency, balance, available, address, network, is_valid, created_at, updated_at)
 			 VALUES (:userId, :currency, 0, 0, :address, :network, true, NOW(), NOW())

@@ -39,7 +39,8 @@ const DEFAULT_GAS_GWEI = Number(process.env.USDT_GAS_GWEI || 3);
 
 // Customer deposit addresses are plain EOAs; a sweep must be signed by the
 // key that owns the address, not by the hot wallet. usdt-regen-addresses.js
-// writes these keys to wallet-backups, never to the exchange DB.
+// and the API (wallets/deposit-key-store.js) write these keys to
+// wallet-backups — including the api/ subdirectory — never to the exchange DB.
 const CUSTOMER_KEYS_DIR = process.env.USDT_CUSTOMER_KEYS_DIR || '/etc/lbtc-ops/wallet-backups';
 
 const ERC20_ABI = [
@@ -263,31 +264,49 @@ async function cmdSend(recipientArg, amountArg, feeArg = '0') {
 //     on a later run once the gas has confirmed — so a run never leaves an
 //     address half-processed without a trail.
 //
+// Собирает файлы ключей в каталоге и его непосредственных подкаталогах:
+// старые датированные файлы (usdt-customer-keys-YYYYMMDD.json) и новые
+// per-address файлы API (usdt-customer-key-<адрес>.json).
+function collectKeyFiles(dir, depth = 0) {
+    let out = [];
+    let entries;
+    try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (e) {
+        console.log(`  cannot read ${dir}: ${e.message}`);
+        return out;
+    }
+    for (const ent of entries) {
+        const p = `${dir}/${ent.name}`;
+        if (ent.isDirectory() && depth < 2) {
+            out = out.concat(collectKeyFiles(p, depth + 1));
+        } else if (ent.isFile() && /^usdt-customer-key(s)?-.*\.json$/.test(ent.name)) {
+            out.push(p);
+        }
+    }
+    return out;
+}
+
 // The USDT transfer itself must be signed by the deposit address key: a hot
 // wallet signature would try to move the hot wallet's own balance and revert.
 function loadCustomerKeys() {
-    let file = process.env.USDT_CUSTOMER_KEYS_FILE;
-    if (!file) {
-        let files = [];
-        try {
-            files = fs.readdirSync(CUSTOMER_KEYS_DIR)
-                .filter((f) => /^usdt-customer-keys-.*\.json$/.test(f))
-                .sort();
-        } catch (e) {
-            console.log(`  cannot read ${CUSTOMER_KEYS_DIR}: ${e.message}`);
-        }
-        if (files.length) file = `${CUSTOMER_KEYS_DIR}/${files[files.length - 1]}`;
-    }
-    if (!file) {
-        console.log('  no usdt-customer-keys-*.json found: sweeps cannot be signed');
-        return new Map();
-    }
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     const keys = new Map();
-    for (const w of data.wallets || []) {
-        if (w.address && w.privateKey) keys.set(String(w.address).toLowerCase(), w.privateKey);
+    const single = process.env.USDT_CUSTOMER_KEYS_FILE;
+    const files = single ? [single] : collectKeyFiles(CUSTOMER_KEYS_DIR).sort();
+    for (const file of files) {
+        try {
+            const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const wallets = Array.isArray(data.wallets) ? data.wallets : [data];
+            for (const w of wallets) {
+                if (w && w.address && w.privateKey) {
+                    keys.set(String(w.address).toLowerCase(), w.privateKey);
+                }
+            }
+        } catch (e) {
+            console.log(`  cannot read ${file}: ${e.message}`);
+        }
     }
-    console.log(`  keys: ${keys.size} from ${file}`);
+    console.log(`  keys: ${keys.size} from ${files.length} file(s)`);
     return keys;
 }
 

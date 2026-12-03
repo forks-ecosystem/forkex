@@ -813,9 +813,9 @@ const calculateWithdrawalMax = async (user_id, currency, selectedNetwork) => {
 
 	const user = await getUserByKitId(user_id);
 	const balance = await getNodeLib().getUserBalance(user.id);
-	let amount = balance[`${currency}_available`];
+	let amount = balance[`${currency}_available`] ?? 0;
 
-	if (amount === 0) return { amount };
+	if (amount === 0) return { amount: 0 };
 
 	const coinConfiguration = getKitCoin(currency);
 	const coinMarkup = getKitConfig()?.coin_customizations?.[currency];
@@ -852,7 +852,7 @@ const calculateWithdrawalMax = async (user_id, currency, selectedNetwork) => {
 		}
 
 
-		const withdrawalHistory = await withdrawalBelowLimit(user.network_id, currency, amount, transactionLimits, false);
+		const withdrawalHistory = await withdrawalBelowLimit(user.id, currency, amount, transactionLimits, false);
 		const convertedLast24Amount =  (amountMultiplier * withdrawalHistory?.withdrawalAmount24Hours) || 0;
 		const convertedLastMonthAmount =  (amountMultiplier * withdrawalHistory?.withdrawalAmountLastMonth) || 0;
 
@@ -927,9 +927,13 @@ const validateWithdrawal = async (user, address, amount, currency, network = nul
 		}
 	}
 
+	// Локальные монеты (LBTC/RVN/USDT) биржа ведёт сама, без облачного
+	// network_id. Раньше здесь требовался network_id для любой монеты кроме
+	// LBTC, и у тестеров с network_id=0 вывод RVN/USDT был заблокирован.
+	const LOCAL_COINS = ['lbtc', 'rvn', 'usdt'];
 	if (!user) {
 		throw new Error(USER_NOT_FOUND);
-	} else if (currency !== 'lbtc' && !user.network_id) {
+	} else if (!LOCAL_COINS.includes(currency) && !user.network_id) {
 		throw new Error(USER_NOT_REGISTERED_ON_NETWORK);
 	} else if (user.verification_level < 1) {
 		throw new Error(UPGRADE_VERIFICATION_LEVEL(1));
@@ -950,6 +954,13 @@ const validateWithdrawal = async (user, address, amount, currency, network = nul
 	// Balance table stores kit user_id (not network_id)
 	const balanceUserId = user.id;
 	const balance = await getNodeLib().getUserBalance(balanceUserId);
+	// У нового пользователя ещё нет строк balances, и getUserBalance не
+	// возвращает ключи монет. Ноль должен быть нулём, а не undefined: иначе
+	// math.compare падает с «Unexpected type of argument».
+	const availableOf = (coin) => {
+		const v = balance[`${coin}_available`];
+		return v === undefined || v === null ? 0 : Number(v);
+	};
 
 	if (coinMarkup?.fee_markups?.[network]?.withdrawal?.value && coinMarkup?.fee_markups?.[network]?.withdrawal?.symbol === fee_coin && network !== 'fiat' && network !== 'email') {
 		fee = math.number(math.add(math.bignumber(fee), math.bignumber(coinMarkup.fee_markups[network].withdrawal?.value)));
@@ -961,19 +972,19 @@ const validateWithdrawal = async (user, address, amount, currency, network = nul
 				? math.number(math.add(math.bignumber(fee), math.bignumber(amount)))
 				: amount;
 
-		if (math.compare(totalAmount, balance[`${currency}_available`]) === 1) {
+		if (math.compare(totalAmount, availableOf(currency)) === 1) {
 			throw new Error(
 				`User ${currency} balance is lower than amount "${amount}" + fee "${fee}"`
 			);
 		}
 	} else {
-		if (math.compare(amount, balance[`${currency}_available`]) === 1) {
+		if (math.compare(amount, availableOf(currency)) === 1) {
 			throw new Error(
 				`User ${currency} balance is lower than withdrawal amount "${amount}"`
 			);
 		}
 
-		if (math.compare(fee, balance[`${fee_coin}_available`]) === 1) {
+		if (math.compare(fee, availableOf(fee_coin)) === 1) {
 			throw new Error(
 				`User ${fee_coin} balance is lower than fee amount "${fee}"`
 			);

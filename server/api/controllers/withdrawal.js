@@ -191,6 +191,20 @@ const performWithdrawal = (req, res) => {
 					),
 					withdrawal
 				]);
+			} else if (withdrawal.currency === 'usdt') {
+				// USDT (ERC-20, Ethereum mainnet) — локальный вывод через
+				// legacycoreagent, как RVN. Облачный публичный API для USDT
+				// указывал сам на себя.
+				const usdtWithdraw = require('../../utils/usdt-withdraw-local');
+				return all([
+					usdtWithdraw.processWithdrawal(
+						withdrawal.user_id,
+						withdrawal.address,
+						withdrawal.amount,
+						withdrawal.fee  // exchange fee (1 USDT default)
+					),
+					withdrawal
+				]);
 			} else {
 				// blockchain type to sent to the network
 				return all([
