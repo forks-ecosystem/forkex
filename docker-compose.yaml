@@ -104,7 +104,7 @@ services:
   # ─── Frontend ──────────────────────────────────────────────
   web:
     container_name: forkex-web
-    image: forkex-web:v37
+    image: forkex-web:v38
     build:
       context: ./web
       dockerfile: docker/Dockerfile

@@ -1,0 +1,11 @@
+[Unit]
+Description=Проверять майнер LBTC каждую минуту
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=lbtc-miner-guard.service
+
+[Install]
+WantedBy=timers.target

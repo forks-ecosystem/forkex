@@ -1213,6 +1213,14 @@ const RenderWithdraw = ({
 											{renderLabel('DEPOSIT_FORM_NETWORK_WARNING')}
 										</div>
 									</div>
+									{coins[getWithdrawCurrency]?.description && (
+										<div className="d-flex mt-2 warning-text">
+											<ExclamationCircleFilled className="mt-1" />
+											<div className="ml-2 w-75">
+												{coins[getWithdrawCurrency].description}
+											</div>
+										</div>
+									)}
 								</div>
 							)}
 						</div>

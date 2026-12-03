@@ -1,0 +1,9 @@
+[Unit]
+Description=LBTC miner guard: поднять локальный майнер, если он остановлен
+After=legacycoind.service
+Wants=legacycoind.service
+
+[Service]
+Type=oneshot
+User=coin
+ExecStart=/usr/local/bin/lbtc-miner-guard.sh

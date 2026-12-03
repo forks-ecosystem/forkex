@@ -582,6 +582,14 @@ const DepositComponent = ({
 										{renderLabel('DEPOSIT_FORM_NETWORK_WARNING')}
 									</div>
 								</div>
+								{coins[currentCurrency]?.description && (
+									<div className="d-flex mt-2 warning-text">
+										<ExclamationCircleFilled className="mt-1" />
+										<div className="ml-2 w-75">
+											{coins[currentCurrency].description}
+										</div>
+									</div>
+								)}
 							</div>
 						)}
 					</div>
