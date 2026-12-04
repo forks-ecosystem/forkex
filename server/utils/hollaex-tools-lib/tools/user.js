@@ -164,8 +164,11 @@ const signUpUser = (email, password, opts, version) => {
 						]);
 					})
 					.then(([networkUser, user]) => {
+						// Локальная сеть возвращает id=0 (заглушка). Для торговли
+						// network_id должен быть truthy, поэтому используем id
+						// локального пользователя как уникальный network_id.
 						return user.update(
-							{ network_id: networkUser.id },
+							{ network_id: networkUser.id || user.id },
 							{ fields: ['network_id'], returning: true, transaction }
 						);
 					});
@@ -318,8 +321,11 @@ const createUser = (
 				]);
 			})
 			.then(([kitUser, networkUser]) => {
+				// См. signUpUser: при id=0 от локальной сети берём id
+				// локального пользователя, иначе торговля блокируется
+				// проверкой !user.network_id.
 				return kitUser.update({
-					network_id: networkUser.id
+					network_id: networkUser.id || kitUser.id
 				}, { returning: true, fields: ['network_id'], transaction });
 			});
 	})
@@ -4722,7 +4728,9 @@ const createSubaccount = async (masterKitId, { email, password, virtual, label, 
 
 		// create user on network
 		const networkUser = await getNodeLib().createUser(email);
-		await subUser.update({ network_id: networkUser.id }, { fields: ['network_id'], returning: true, transaction });
+		// Локальная сеть может вернуть id=0; для сабаккаунта тоже нужен
+		// truthy network_id, иначе ордера не создаются.
+		await subUser.update({ network_id: networkUser.id || subUser.id }, { fields: ['network_id'], returning: true, transaction });
 
 		// link subaccount
 		await getModel('subaccount').create({ master_id: master.id, sub_id: subUser.id, active: true, label, color }, { transaction });

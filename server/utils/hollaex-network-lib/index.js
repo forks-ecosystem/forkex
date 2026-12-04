@@ -980,54 +980,37 @@ RETURNING order_id;
                 { bind: [maker.order_id, makerAccepted], type: db.QueryTypes.UPDATE, transaction: t }
             );
 
+            // Изменяем баланс через upsert: у нового пользователя может ещё
+            // не быть строки balances для quote-валюты, и обычный UPDATE
+            // молча терял бы зачисление.
+            const applyBalanceDelta = async (userId, currency, delta) => {
+                await db.query(
+                    `INSERT INTO balances (user_id, currency, balance, available, updated_at)
+                     VALUES ($1, $2, $3::numeric, $3::numeric, NOW())
+                     ON CONFLICT (user_id, currency)
+                     DO UPDATE SET balance = balances.balance + EXCLUDED.balance,
+                                   available = balances.available + EXCLUDED.available,
+                                   updated_at = NOW()`,
+                    { bind: [userId, currency, delta], type: db.QueryTypes.INSERT, transaction: t }
+                );
+            };
+
             // Update balances:
             // Taker is buyer, maker is seller (or vice versa)
             if (takerSide === 'buy') {
                 // Taker (buyer) gets baseCurrency, pays quoteCurrency
-                await db.query(
-                    `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, takerUserId, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
-                await db.query(
-                    `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity + takerFee, takerUserId, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
+                await applyBalanceDelta(takerUserId, baseCurrency, fillSize);
+                await applyBalanceDelta(takerUserId, quoteCurrency, -(quantity + takerFee));
                 // Maker (seller) gets quoteCurrency, pays baseCurrency
-                await db.query(
-                    `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity - makerFee, maker.user_id, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
-                await db.query(
-                    `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, maker.user_id, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
+                await applyBalanceDelta(maker.user_id, quoteCurrency, quantity - makerFee);
+                await applyBalanceDelta(maker.user_id, baseCurrency, -fillSize);
             } else {
                 // Taker (seller) gets quoteCurrency, pays baseCurrency
-                await db.query(
-                    `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity - takerFee, takerUserId, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
-                await db.query(
-                    `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, takerUserId, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
+                await applyBalanceDelta(takerUserId, quoteCurrency, quantity - takerFee);
+                await applyBalanceDelta(takerUserId, baseCurrency, -fillSize);
                 // Maker (buyer) gets baseCurrency, pays quoteCurrency
-                await db.query(
-                    `UPDATE balances SET balance = balance + $1::numeric, available = available + $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [fillSize, maker.user_id, baseCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
-                await db.query(
-                    `UPDATE balances SET balance = balance - $1::numeric, available = available - $1::numeric, updated_at = NOW()
-                     WHERE user_id = $2 AND currency = $3`,
-                    { bind: [quantity + makerFee, maker.user_id, quoteCurrency], type: db.QueryTypes.UPDATE, transaction: t }
-                );
+                await applyBalanceDelta(maker.user_id, baseCurrency, fillSize);
+                await applyBalanceDelta(maker.user_id, quoteCurrency, -(quantity + makerFee));
             }
 
             // Journal both sides of the trade in `transactions` so the trade is

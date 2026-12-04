@@ -33,7 +33,7 @@
             }
         ],
         "update_rate": "300s",
-        "order_lifetime": "60s",
+        "order_lifetime": "300s",
         "max_orders": 10,
         "max_position": 10.0
     },

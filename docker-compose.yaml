@@ -33,7 +33,7 @@ services:
   # ─── Backend ───────────────────────────────────────────────
   api:
     container_name: forkex-api
-    image: forkex-api:v35
+    image: forkex-api:v37
     build:
       context: .
       dockerfile: Dockerfile
