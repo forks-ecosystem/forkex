@@ -1,0 +1,11 @@
+[Unit]
+Description=Периодическое обновление высоты для legacycoin-suite
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=10s
+AccuracySec=1s
+Unit=legacycoin-suite-chainstate.service
+
+[Install]
+WantedBy=timers.target

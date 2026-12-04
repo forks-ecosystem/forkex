@@ -1,0 +1,9 @@
+[Unit]
+Description=Обновление chainstate.json для дашборда legacycoin-suite
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/legacycoin-suite-chainstate.sh
+Nice=10
