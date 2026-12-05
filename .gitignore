@@ -102,3 +102,7 @@ wallet-scanner/*.log
 server/scripts/*.bak-*
 server/db/*.bak-*
 server/scripts/.fx-reconcile-state
+
+# Python bytecode
+__pycache__/
+*.pyc
