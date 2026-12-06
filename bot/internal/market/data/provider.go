@@ -67,6 +67,29 @@ func (p *Provider) GetOrderBook(symbol string, depth int) (market.OrderBook, err
 	}
 	return *book, nil
 }
+
+// GetHumanPriceBounds возвращает внешние границы заявок живых пользователей
+// (bot_user_id IS NULL): минимальный human bid и максимальный human ask.
+// Маркет-мейкер встаёт за всеми человеческими заявками, чтобы ни одна из них
+// не была обойдена ботом. Ноль означает, что заявок на этой стороне нет.
+func (p *Provider) GetHumanPriceBounds(symbol string) (float64, float64, error) {
+	pairID := p.symbolToPairID(symbol)
+	var bidFloor, askCeiling float64
+	err := p.db.QueryRow(context.Background(), `
+		SELECT
+			COALESCE(MIN(price) FILTER (WHERE side = 'buy'), 0),
+			COALESCE(MAX(price) FILTER (WHERE side = 'sell'), 0)
+		FROM orders
+		WHERE pair_id = $1
+		  AND status IN ('open', 'partially-filled')
+		  AND (bot_user_id IS NULL OR bot_user_id = 0)
+	`, pairID).Scan(&bidFloor, &askCeiling)
+	if err != nil {
+		return 0, 0, err
+	}
+	return bidFloor, askCeiling, nil
+}
+
 // NewProvider создает нового провайдера
 func NewProvider(db database.Database) *Provider {
     return &Provider{db: db}

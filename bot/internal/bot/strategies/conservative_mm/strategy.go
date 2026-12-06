@@ -692,6 +692,39 @@ func (s *ConservativeMarketMaker) getConfigValue(ctx *models.BotContext, key str
 
 
 func (s *ConservativeMarketMaker) placeOrder(ctx *models.BotContext, pairID int, symbol string, side string, price float64, quantity float64, level int) bool {
+    // Финальная защита от гонки: пока считали лестницу, человек мог
+    // выставить заявку. Не подрезаем её и не исполняемся как taker.
+    if hp, ok := s.marketProvider.(humanLiquidityProvider); ok {
+        if humanBidFloor, humanAskCeiling, err := hp.GetHumanPriceBounds(symbol); err == nil {
+            tick := price * 1e-6
+            // Отсекаем заявки, ушедшие от текущей цены больше чем на 15%.
+            if humanBidFloor > 0 && humanBidFloor < price*0.85 {
+                humanBidFloor = 0
+            }
+            if humanAskCeiling > 0 && humanAskCeiling > price*1.15 {
+                humanAskCeiling = 0
+            }
+            switch side {
+            case "sell":
+                if humanAskCeiling > 0 && price < humanAskCeiling+tick {
+                    price = humanAskCeiling + tick
+                }
+                if humanBidFloor > 0 && price <= humanBidFloor {
+                    log.Printf("[ConservativeMM] Пропуск sell %g: пересекает human bid %g", price, humanBidFloor)
+                    return false
+                }
+            case "buy":
+                if humanBidFloor > 0 && price > humanBidFloor-tick {
+                    price = humanBidFloor - tick
+                }
+                if humanAskCeiling > 0 && price >= humanAskCeiling {
+                    log.Printf("[ConservativeMM] Пропуск buy %g: пересекает human ask %g", price, humanAskCeiling)
+                    return false
+                }
+            }
+        }
+    }
+
     orderData := order.OrderData{
         ExecutionStrategy: s.GetName(),
         ConfigID:          ctx.ConfigID,
