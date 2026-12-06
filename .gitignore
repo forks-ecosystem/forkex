@@ -74,6 +74,9 @@ web/public/.vscode/settings.json
 .env-old
 *.env.local
 
+# локальные SMTP-секреты
+SMTP.my
+
 # certificates / private keys
 *.pem
 *.key
