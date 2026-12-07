@@ -68,7 +68,7 @@ func (s *ConservativeMarketMaker) placeSmartOrders(
     minAsk, maxBid := math.MaxFloat64, 0.0
     for i := 1; i <= levels; i++ {
         // Рассчитываем спред для уровня
-        levelSpread := s.calculateLevelSpread(conditions, i, levels)
+        levelSpread := s.calculateLevelSpread(conditions, i, levels, s.getConfigValue(ctx, "min_spread_pct", 0))
         
         // Рассчитываем цены
         bidPrice := currentPrice * (1 - levelSpread)
@@ -170,11 +170,18 @@ func (s *ConservativeMarketMaker) placeSmartOrders(
 func (s *ConservativeMarketMaker) calculateLevelSpread(
     conditions *MarketConditions, 
     level, totalLevels int,
+    minSpread float64,
 ) float64 {
     baseSpread := 0.001 // 0.1%
     
     if conditions != nil {
         baseSpread = conditions.RecommendedSpread
+    }
+
+    // Минимальный спред из конфига пары: бот не должен стоять вплотную к
+    // рынку и перехватывать заявки живых пользователей.
+    if minSpread > 0 && baseSpread < minSpread {
+        baseSpread = minSpread
     }
     
     // Увеличиваем спред для дальних уровней

@@ -26,7 +26,7 @@
             {
                 "symbol": "lbtc-usdt",
                 "spread": 0.5,
-                "order_size": 1000,
+                "order_size": 50,
                 "min_price": 5e-05,
                 "max_price": 0.0002,
                 "levels": 3
