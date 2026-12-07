@@ -28,7 +28,112 @@ const { setWsHeartbeat } = require('ws-heartbeat/client');
 const { getApiKeyForUser } = require('../../helpers/user');
 const { reject } = require('bluebird');
 const FileType = require('file-type');
-const { client } = require('../hollaex-tools-lib/tools/database/redis');
+const { client, publisher } = require('../hollaex-tools-lib/tools/database/redis');
+const { EVENTS_CHANNEL } = require('../../constants');
+
+// Маппинг внутренних статусов БД в статусы, которые ждёт веб-клиент
+// (web/src/containers/App/Socket.js: new / pfilled / filled / canceled).
+const WS_ORDER_STATUS = {
+	'new': 'new',
+	'open': 'open',
+	'partially-filled': 'pfilled',
+	'closed': 'filled',
+	'canceled': 'canceled'
+};
+
+// Публикует событие ордера в channel:events, откуда ws/hub.js рассылает его
+// подписчикам. В стандартном Hollaex это делает отдельный network-сервис;
+// здесь матчинг локальный, поэтому события отправляем из движка.
+
+// Публикует балансы пользователя в канал wallet (клиент мержит data в
+// state.balance: { usdt: { balance, available, ... }, ... }).
+async function publishWalletEvent(userId, currencies) {
+	try {
+		const rows = await db.query(
+			`SELECT currency, balance, available, updated_at FROM balances
+			  WHERE user_id = $1${currencies && currencies.length ? ' AND currency = ANY($2)' : ''}`,
+			currencies && currencies.length
+				? { bind: [userId, currencies], type: db.QueryTypes.SELECT }
+				: { bind: [userId], type: db.QueryTypes.SELECT }
+		);
+		const users = await db.query(
+			'SELECT id, network_id FROM users WHERE id = $1',
+			{ bind: [userId], type: db.QueryTypes.SELECT }
+		);
+		if (!users.length) return;
+		const data = {};
+		for (const r of rows) {
+			data[r.currency] = {
+				currency: r.currency,
+				balance: Number(r.balance),
+				available: Number(r.available),
+				updated_at: r.updated_at
+			};
+		}
+		const targets = new Set([userId]);
+		if (users[0].network_id !== null && users[0].network_id !== undefined) targets.add(users[0].network_id);
+		for (const uid of targets) {
+			publisher.publish(EVENTS_CHANNEL, JSON.stringify({
+				topic: 'wallet',
+				user_id: uid,
+				user_network_id: users[0].network_id,
+				data,
+				time: moment().unix()
+			}));
+		}
+	} catch (err) {
+		console.error('[ws-wallet] publish failed', userId, err.message);
+	}
+}
+
+async function publishOrderEvent(orderId, action) {
+	try {
+		const rows = await db.query(
+			`SELECT o.order_id, o.user_id, o.side, o.price, o.size,
+			        o.accepted_amount, o.status, o.created_at, o.updated_at,
+			        p.symbol, u.network_id
+			   FROM orders o
+			   JOIN pairs p ON p.id = o.pair_id
+			   LEFT JOIN users u ON u.id = o.user_id
+			  WHERE o.order_id = $1`,
+			{ bind: [orderId], type: db.QueryTypes.SELECT }
+		);
+		if (!rows.length) return;
+		const r = rows[0];
+		const data = {
+			id: r.order_id,
+			order_id: r.order_id,
+			symbol: r.symbol,
+			side: r.side,
+			price: Number(r.price),
+			size: Number(r.size),
+			filled: Number(r.accepted_amount || 0),
+			status: WS_ORDER_STATUS[r.status] || r.status,
+			created_at: r.created_at,
+			updated_at: r.updated_at,
+			created_by: r.user_id,
+			network_id: r.network_id
+		};
+		// ws подписывается по networkId, а часть событий в ките публикуется по
+		// kit user_id — отправляем обоим, если они различаются.
+		const targets = new Set([r.user_id]);
+		if (r.network_id !== null && r.network_id !== undefined) targets.add(r.network_id);
+		for (const uid of targets) {
+			publisher.publish(EVENTS_CHANNEL, JSON.stringify({
+				topic: 'order',
+				action,
+				user_id: uid,
+				user_network_id: r.network_id,
+				data,
+				time: moment().unix()
+			}));
+		}
+		console.log('[ws-order] published', action, r.order_id, data.status, 'user', r.user_id);
+	} catch (err) {
+		console.error('[ws-order] publish failed', orderId, err.message);
+	}
+}
+
 const { getOrdersUtils } = require('../getOrdersUtils');
 const { getDepositsUtils } = require('../deposits');
 const { getAdminDepositsUtils } = require('../depositsUtils');
@@ -853,7 +958,7 @@ RETURNING order_id;
 
     const insertValues = [userId, pairId, side, price, size, symbol];
 
-    return await db.transaction(async (t) => {
+    const txResult = await db.transaction(async (t) => {
 
     const result = await db.query(
         insertQuery,
@@ -1097,6 +1202,27 @@ RETURNING order_id;
         message: execTrades.length > 0 ? `Order matched, ${execTrades.length} trade(s) executed` : 'Order placed'
     };
     });
+
+    // После коммита публикуем обновления заявок: без этого UI держит старый
+    // список открытых ордеров до перезагрузки страницы.
+    for (const tr of (txResult.trades || [])) {
+        await publishOrderEvent(tr.maker_order_id, 'update');
+    }
+    await publishOrderEvent(txResult.order_id, (txResult.trades || []).length > 0 ? 'update' : 'insert');
+    if ((txResult.trades || []).length > 0) {
+        // Балансы изменились у обеих сторон — обновляем шапку без перезагрузки.
+        const pairCurrencies = symbol.split('-');
+        const affectedUsers = new Set([userId]);
+        for (const tr of txResult.trades) {
+            const rows = await db.query('SELECT user_id FROM orders WHERE order_id = $1', { bind: [tr.maker_order_id], type: db.QueryTypes.SELECT });
+            if (rows.length) affectedUsers.add(rows[0].user_id);
+        }
+        for (const uid of affectedUsers) {
+            await publishWalletEvent(uid, pairCurrencies);
+        }
+    }
+
+    return txResult;
 }
 
 	/**
@@ -1128,7 +1254,12 @@ async cancelOrder(
             }),
             json: (data) => data
         };
-        return await cancelOrderUtils(mockReq, mockRes);
+        const canceled = await cancelOrderUtils(mockReq, mockRes);
+        await publishOrderEvent(canceled.order_id, 'update');
+        if (canceled.symbol) {
+            await publishWalletEvent(userId, canceled.symbol.split('-'));
+        }
+        return canceled;
     } catch (error) {
         return reject(error);
     }
