@@ -9,7 +9,9 @@
 Скрипт идемпотентен:
   * создаёт blkinf00.p4='servercoin-tb-change', если его нет;
   * обновляет p5, если содержимое отличается от servercoin-tb-change.php;
-  * переводит ссылку из wallet-tb-system_wallets на новую карточку.
+  * переводит ссылку из wallet-tb-system_wallets на новую карточку;
+  * экранирует значения в таблице wallet-tb-system_wallets (защита от HTML
+    в поле label, которое теперь принимает API).
 
 Запуск:
   python3 apply-servercoin-tb-change.py [--db /srv/m-w/ixbase.db] [--dry-run]
@@ -30,6 +32,55 @@ TABLE_NAME = "wallet-tb-system_wallets"
 
 OLD_LINK = "v.php?ix=pgDB-EXP_change&p0=$p[0]&db_name=$tb"
 NEW_LINK = "v.php?ix=servercoin-tb-change&p0=$p[0]"
+
+# Правки таблицы wallet-tb-system_wallets. Каждая замена — в пределах одной
+# строки: в блоке исторически CRLF, многострочные шаблоны не совпадают.
+TABLE_PATCHES = [
+    # Заголовки колонок: экранируем имена полей.
+    (
+        'for($i=0; $i<$num_fields; $i++){print"<th>".pg_field_name($result,$i)."</th>";}',
+        'for($i=0; $i<$num_fields; $i++){print"<th>".htmlspecialchars(pg_field_name($result,$i),ENT_QUOTES,\'UTF-8\')."</th>";}',
+    ),
+    # ID — целое число, а не произвольная строка из БД.
+    (
+        'if($i==0){print"<td onclick=lC(\'v.php?ix=servercoin-tb-change&p0=$p[0]\')>',
+        'if($i==0){$rid=(int)$p[0];print"<td onclick=lC(\'v.php?ix=servercoin-tb-change&p0=$rid\')>',
+    ),
+    (
+        "<button class='action-button' style=width:56px>$p[$i]</button>",
+        "<button class='action-button' style=width:56px>$rid</button>",
+    ),
+    # Третья колонка (owner_type): экранируем значение.
+    (
+        '}else if($i==3){print"<td style=\'text-align: right; color: blue; font-weight: bold;\'>$p[$i]</td>";',
+        '}else if($i==3){$v=htmlspecialchars((string)$p[$i],ENT_QUOTES,\'UTF-8\');print"<td style=\'text-align: right; color: blue; font-weight: bold;\'>$v</td>";',
+    ),
+    # Остальные колонки: превью 10 символов без разрезания UTF-8,
+    # полное значение — в title, всё экранировано.
+    (
+        '}else{          print"<td>".substr(\'\'.$p[$i],0,10)."</td>";',
+        '}else{$full=(string)$p[$i];$short=mb_substr($full,0,10,\'UTF-8\');print\'<td title="\'.htmlspecialchars($full,ENT_QUOTES,\'UTF-8\').\'">\'.htmlspecialchars($short,ENT_QUOTES,\'UTF-8\').\'</td>\';',
+    ),
+]
+
+
+def patch_table(code):
+    """Экранирование и ссылка в wallet-tb-system_wallets.
+
+    Возвращает (новый_код, были_ли_изменения). Идемпотентно: если блок уже
+    пропатчен, повторные замены не применяются.
+    """
+    changed = False
+    if OLD_LINK in code:
+        code = code.replace(OLD_LINK, NEW_LINK)
+        changed = True
+    for old, new in TABLE_PATCHES:
+        if new in code:
+            continue
+        if old in code:
+            code = code.replace(old, new, 1)
+            changed = True
+    return code, changed
 
 
 def main():
@@ -66,9 +117,10 @@ def main():
     table = cur.execute(
         "SELECT p0, p5 FROM blkinf00 WHERE p4 = ?", (TABLE_NAME,)
     ).fetchone()
-    if table is not None and OLD_LINK in (table[1] or ""):
-        table_code = table[1].replace(OLD_LINK, NEW_LINK)
-        actions.append(("link", table[0], table_code))
+    if table is not None:
+        table_code, table_changed = patch_table(table[1] or "")
+        if table_changed:
+            actions.append(("escape", table[0], table_code))
 
     if not actions:
         print("все изменения уже применены")
@@ -80,7 +132,7 @@ def main():
         elif kind == "update":
             print(f"будет обновлён {BLOCK_NAME} (id={row_id})")
         else:
-            print(f"будет обновлена ссылка в {TABLE_NAME} (id={row_id})")
+            print(f"будет обновлена таблица {TABLE_NAME} (id={row_id})")
 
     if args.dry_run:
         print("dry-run: изменения не записаны")

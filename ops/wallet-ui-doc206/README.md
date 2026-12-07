@@ -17,7 +17,7 @@ Self-custody UI `wallet.forkex.life` создаёт адреса через same
 | `w-wallet-set` (id 171) | Удалён второй writer `system_wallets` из PHP. server-coin — единственный writer. |
 | `w-home` (id 4) | Null-guard для `#DD`/`#KN`: панель и drag-handle в разметке закомментированы, старый JS падал с `addEventListener`/`offsetWidth`. |
 | `servercoin-tb-change` (id 904) | Пустой блок заменён на просмотр `wallet_db.system_wallets`: список записей и карточка со всеми атрибутами. Секреты не раскрываются, только флаги `P/K/M`. |
-| `wallet-tb-system_wallets` (id 709) | ID записи ведёт в `servercoin-tb-change`, а не в `pgDB-EXP_change`: карточка маскирует секреты и показывает полный список полей. |
+| `wallet-tb-system_wallets` (id 709) | ID записи ведёт в `servercoin-tb-change`, а не в `pgDB-EXP_change`. Значения колонок экранируются (`label` теперь принимает API), превью — 10 символов UTF-8 без разрезания, полное значение — в `title`. |
 
 Приватные поля (`privateKey`, `publicKey`) API не возвращает никогда.
 Мнемоника выдаётся только приложению `wallet-cold` и только по явному
@@ -52,6 +52,11 @@ python3 /app/forkex/ops/wallet-ui-doc206/apply-servercoin-tb-change.py
 атрибутов и флаги `has_public_key` / `has_private_key` / `has_mnemonic`.
 Если адрес уже существует, server-coin дозаполняет только пустые поля —
 существующие значения и секреты не перезаписываются.
+
+Таблица `wallet-tb-system_wallets` экранирует все значения через
+`htmlspecialchars`, ID приводит к `int`, а превью обрезает по 10 символам
+UTF-8 (`mb_substr`). Полное значение доступно в `title` ячейки. Это
+защищает UI от HTML в `label`, который теперь принимает API.
 
 Резервные копии ручных правок: `/srv/m-w/ixbase.db.bak-doc206-*`,
 `.bak-reveal-*`, `.bak-home-js-*`.
