@@ -123,6 +123,19 @@ func (m *BotManager) StartBot(botUserID, configID int) error {
         version:   cfg.Strategy.Version,
         sessionID: sessionID,
     })
+    // Отменяем заявки, оставшиеся от прошлого запуска: пока бот был недоступен,
+    // они продолжают висеть в стакане и перехватывают сделки живых пользователей.
+    if stale, err := orderMgr.GetActiveOrders(configID); err != nil {
+        log.Printf("⚠️ Failed to load stale orders for config %d: %v", configID, err)
+    } else if len(stale) > 0 {
+        log.Printf("🧹 Cancelling %d stale order(s) for config %d before start", len(stale), configID)
+        for _, o := range stale {
+            if err := orderMgr.CancelOrder(o.OrderID); err != nil {
+                log.Printf("⚠️ Failed to cancel stale order %s: %v", o.OrderID, err)
+            }
+        }
+    }
+
     factory := strategies.NewFactory()
     var strategy models.Strategy
 

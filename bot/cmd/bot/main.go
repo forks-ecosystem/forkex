@@ -43,10 +43,21 @@ func main() {
     // Запуск API сервера (раскомментировать когда готово)
     // api := bot.NewBotAPI(manager, dbConn)  // ← если API в пакете bot, а не database
     // go api.Start("8082")
-
-    // Запуск всех активных ботов из БД
-    if err := startAllActiveBotsFromDB(manager, dbConn); err != nil {
-	log.Printf("⚠️ Failed to start some bots from DB: %v", err)
+    // Запуск всех активных ботов из БД с ретраями.
+    // При старте БД может быть ещё недоступна (например, после перезапуска
+    // docker), и раньше бот в этом случае молча жил без ботов, а его старые
+    // заявки оставались в стакане и перехватывали сделки живых пользователей.
+    const startAttempts = 60
+    var startErr error
+    for attempt := 1; attempt <= startAttempts; attempt++ {
+	if startErr = startAllActiveBotsFromDB(manager, dbConn); startErr == nil {
+	    break
+	}
+	log.Printf("⚠️ Failed to start bots from DB (attempt %d/%d): %v", attempt, startAttempts, startErr)
+	time.Sleep(10 * time.Second)
+    }
+    if startErr != nil {
+	log.Fatalf("❌ Could not start bots from DB after %d attempts, exiting so the container restarts: %v", startAttempts, startErr)
     }
     // Обработка сигналов завершения
     sigChan := make(chan os.Signal, 1)
