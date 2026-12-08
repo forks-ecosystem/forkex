@@ -145,6 +145,23 @@ func (s *ConservativeMarketMaker) placeSmartOrders(
             humanBidFloor, humanAskCeiling, maxBid, minAsk)
     }
     
+    // Шаги пары: цена и объём заявки должны быть кратны increment_price /
+    // increment_size, иначе серверный валидатор отклонит заявку.
+    priceInc, sizeInc := 0.0, 0.0
+    if ip, ok := s.marketProvider.(interface {
+        GetPairIncrements(string) (float64, float64, error)
+    }); ok {
+        if pi, si, err := ip.GetPairIncrements(symbol); err == nil {
+            priceInc, sizeInc = pi, si
+        }
+    }
+    roundInc := func(v, inc float64) float64 {
+        if inc > 0 {
+            return math.Round(v/inc) * inc
+        }
+        return v
+    }
+
     for _, q := range quotes {
         // Размер одинаковый на всех уровнях: конфиг задаёт объём заявки,
         // а не суммарный объём лестницы.
@@ -152,17 +169,17 @@ func (s *ConservativeMarketMaker) placeSmartOrders(
         
         // Размещаем buy ордер
         if positionRatio < 0.9 { // Не покупаем, если почти достигли максимума
-            s.placeOrder(ctx, pairID, symbol, "buy", 
-                q.bid, 
-                buySize*levelSizeFactor,
+            s.placeOrder(ctx, pairID, symbol, "buy",
+                roundInc(q.bid, priceInc),
+                roundInc(buySize*levelSizeFactor, sizeInc),
                 q.level)
         }
         
         // Размещаем sell ордер
         // Всегда размещаем ордера на продажу для двустороннего рынка
-        s.placeOrder(ctx, pairID, symbol, "sell", 
-            q.ask, 
-            sellSize*levelSizeFactor,
+        s.placeOrder(ctx, pairID, symbol, "sell",
+            roundInc(q.ask, priceInc),
+            roundInc(sellSize*levelSizeFactor, sizeInc),
             q.level)
     }
 }

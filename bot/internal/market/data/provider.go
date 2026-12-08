@@ -548,3 +548,15 @@ func (p *Provider) calculateVolumeSMA(candles []market.Candle, period int) float
     
     return sum / float64(period)
 }
+
+// GetPairIncrements возвращает шаг цены и шага объёма из настроек пары:
+// биржа отклоняет заявки, не кратные этим шагам.
+func (p *Provider) GetPairIncrements(symbol string) (float64, float64, error) {
+	var priceInc, sizeInc float64
+	err := p.db.QueryRow(context.Background(),
+		`SELECT COALESCE(increment_price, 0), COALESCE(increment_size, 0)
+		   FROM pairs WHERE symbol = $1 LIMIT 1`,
+		symbol,
+	).Scan(&priceInc, &sizeInc)
+	return priceInc, sizeInc, err
+}

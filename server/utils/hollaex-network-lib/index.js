@@ -82,6 +82,30 @@ async function publishWalletEvent(userId, currencies) {
 	}
 }
 
+
+// Коды серверного валидатора цены/объёма (триггер fx_order_price_guard).
+// Отдаём их клиенту как 400 с машинным кодом, а недоступность котировки — 503.
+const ORDER_LIMIT_CODES = new Set([
+	'PRICE_INVALID', 'SIZE_INVALID',
+	'PRICE_BELOW_MIN', 'PRICE_ABOVE_MAX',
+	'SIZE_BELOW_MIN', 'SIZE_ABOVE_MAX',
+	'INVALID_PRICE_INCREMENT', 'INVALID_SIZE_INCREMENT',
+	'PRICE_OUTSIDE_MARKET_BAND'
+]);
+const ORDER_LIMIT_UNAVAILABLE_CODES = new Set([
+	'MARKET_REFERENCE_UNAVAILABLE', 'MARKET_REFERENCE_STALE'
+]);
+function limitErrorCode(message) {
+	const text = String(message || '');
+	for (const code of ORDER_LIMIT_CODES) {
+		if (text.includes(code)) return { code, status: 400 };
+	}
+	for (const code of ORDER_LIMIT_UNAVAILABLE_CODES) {
+		if (text.includes(code)) return { code, status: 503 };
+	}
+	return null;
+}
+
 async function publishOrderEvent(orderId, action) {
 	try {
 		const rows = await db.query(
@@ -951,7 +975,9 @@ RETURNING order_id;
 
     const insertValues = [userId, pairId, side, price, size, symbol];
 
-    const txResult = await db.transaction(async (t) => {
+    let txResult;
+    try {
+    txResult = await db.transaction(async (t) => {
 
     const result = await db.query(
         insertQuery,
@@ -1202,6 +1228,17 @@ RETURNING order_id;
         await publishOrderEvent(tr.maker_order_id, 'update');
     }
     await publishOrderEvent(txResult.order_id, (txResult.trades || []).length > 0 ? 'update' : 'insert');
+    } catch (err) {
+        const limit = limitErrorCode(err && err.message);
+        if (limit) {
+            const out = new Error(limit.code);
+            out.statusCode = limit.status;
+            out.code = limit.code;
+            out.details = String(err.message || '');
+            throw out;
+        }
+        throw err;
+    }
     if ((txResult.trades || []).length > 0) {
         // Балансы изменились у обеих сторон — обновляем шапку без перезагрузки.
         const pairCurrencies = symbol.split('-');
