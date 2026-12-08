@@ -41,6 +41,9 @@ checkStatus()
 		const morganType = process.env.NODE_ENV === 'development' ? 'dev' : 'combined';
 		app.use(morgan(morganType, { stream }));
 
+		// Внутренний ledger Node Coin (loopback + service token)
+		app.use('/internal', require('./api/controllers/internalLedger'));
+
 
 
 		const options = {
