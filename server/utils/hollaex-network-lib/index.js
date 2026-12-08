@@ -85,6 +85,22 @@ async function publishWalletEvent(userId, currencies) {
 
 // Коды серверного валидатора цены/объёма (триггер fx_order_price_guard).
 // Отдаём их клиенту как 400 с машинным кодом, а недоступность котировки — 503.
+
+// Человекочитаемые тексты для кодов серверного валидатора заявок.
+const ORDER_LIMIT_MESSAGES = {
+	PRICE_INVALID: 'Price must be a positive number',
+	SIZE_INVALID: 'Amount must be a positive number',
+	PRICE_BELOW_MIN: 'Price is below the minimum allowed for this pair',
+	PRICE_ABOVE_MAX: 'Price is above the maximum allowed for this pair',
+	SIZE_BELOW_MIN: 'Amount is below the minimum allowed for this pair',
+	SIZE_ABOVE_MAX: 'Amount is above the maximum allowed for this pair',
+	INVALID_PRICE_INCREMENT: 'Price does not match the tick size of this pair',
+	INVALID_SIZE_INCREMENT: 'Amount does not match the step size of this pair',
+	PRICE_OUTSIDE_MARKET_BAND: 'Price is too far from the current market price',
+	MARKET_REFERENCE_UNAVAILABLE: 'Market price is unavailable, please try again later',
+	MARKET_REFERENCE_STALE: 'Market price is outdated, please try again later'
+};
+
 const ORDER_LIMIT_CODES = new Set([
 	'PRICE_INVALID', 'SIZE_INVALID',
 	'PRICE_BELOW_MIN', 'PRICE_ABOVE_MAX',
@@ -1231,7 +1247,7 @@ RETURNING order_id;
     } catch (err) {
         const limit = limitErrorCode(err && err.message);
         if (limit) {
-            const out = new Error(limit.code);
+            const out = new Error(ORDER_LIMIT_MESSAGES[limit.code] || limit.code);
             out.statusCode = limit.status;
             out.code = limit.code;
             out.details = String(err.message || '');

@@ -39,6 +39,7 @@ const errorMessageConverter = (error, lang) => {
 	}
 
 	let response = getMessage(message, lang);
+	if (response && error.code) response.code = error.code;
 
 	if (response?.message) return response;
 	else {
@@ -48,9 +49,9 @@ const errorMessageConverter = (error, lang) => {
 			if (Index > -1) {
 				let difference = message.split(' ').filter(x => !(functionMessages[messageKeys[Index]]('')['en'].split(' ')).includes(x));
 				return response = { message: functionMessages[messageKeys[Index]](difference)[lang], lang, code: Index + 10 };
-			} else return response = { message, lang };
+			} else return response = { message, lang, code: error.code };
 		} catch (error) {
-			return { message, lang };
+			return { message, lang, code: error.code };
 		}
 	}
 };
