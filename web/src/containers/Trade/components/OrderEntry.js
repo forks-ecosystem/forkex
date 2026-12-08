@@ -653,6 +653,48 @@ class OrderEntry extends Component {
 		router.push('/fees-and-limits');
 	};
 
+
+	// Предупреждение: лимитная заявка сразу пересечёт стакан и исполнится
+	// как taker по цене maker'а (обычно выгоднее лимита пользователя).
+	getCrossWarning = () => {
+		const { price, side, type, asks = [], bids = [], increment_price } = this.props;
+		if (type !== 'limit') return null;
+		const p = parseFloat(price);
+		if (!p || !isFinite(p)) return null;
+
+		const priceOf = (row) => Number(Array.isArray(row) ? row[0] : row && row.price);
+		const askPrices = (asks || []).map(priceOf).filter((v) => v > 0 && isFinite(v));
+		const bidPrices = (bids || []).map(priceOf).filter((v) => v > 0 && isFinite(v));
+		const bestAsk = askPrices.length ? Math.min.apply(null, askPrices) : null;
+		const bestBid = bidPrices.length ? Math.max.apply(null, bidPrices) : null;
+
+		const fmt = (v) => {
+			try {
+				return typeof formatToCurrency === 'function'
+					? formatToCurrency(v, increment_price)
+					: String(v);
+			} catch (e) {
+				return String(v);
+			}
+		};
+
+		if (side === 'sell' && bestBid && p <= bestBid) {
+			return {
+				price: fmt(p),
+				exec: fmt(bestBid),
+				pct: ((bestBid / p - 1) * 100).toFixed(2),
+			};
+		}
+		if (side === 'buy' && bestAsk && p >= bestAsk) {
+			return {
+				price: fmt(p),
+				exec: fmt(bestAsk),
+				pct: ((1 - bestAsk / p) * 100).toFixed(2),
+			};
+		}
+		return null;
+	};
+
 	render() {
 		const {
 			balance,
@@ -700,6 +742,30 @@ class OrderEntry extends Component {
 					outsideFormError={outsideFormError}
 					orderType={orderType}
 				>
+					{(() => {
+						const w = this.getCrossWarning();
+						if (!w) return null;
+						const text =
+							side === 'sell'
+								? `Your limit ${w.price} is at or below the best bid ${w.exec}: this order will execute immediately at ${w.exec} (${w.pct}% better than your limit).`
+								: `Your limit ${w.price} is at or above the best ask ${w.exec}: this order will execute immediately at ${w.exec} (${w.pct}% better than your limit).`;
+						return (
+							<div
+								style={{
+									margin: '8px 0',
+									padding: '8px 10px',
+									border: '1px solid #f0b429',
+									borderRadius: 4,
+									background: 'rgba(240, 180, 41, 0.12)',
+									color: '#f0b429',
+									fontSize: 12,
+									lineHeight: 1.35,
+								}}
+							>
+								{text}
+							</div>
+						);
+					})()}
 					<Review
 						side={side}
 						price={price}
