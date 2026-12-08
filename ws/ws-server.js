@@ -459,14 +459,40 @@ class UnifiedWSServer {
     
     setupRedisPubSub() {
         redisSub.subscribe('ws:broadcast');
-    
+        // channel:events — канал, куда API/движок публикует приватные события
+        // (order, wallet). Без подписки клиенты не видели исполнение заявок.
+        redisSub.subscribe('channel:events');
+
         redisSub.on('message', (channel, message) => {
-            if (channel !== 'ws:broadcast') return;
-    
-            const { channelName, payload } = JSON.parse(message);
-            this.broadcast(channelName, payload);
+            if (channel === 'ws:broadcast') {
+                const { channelName, payload } = JSON.parse(message);
+                this.broadcast(channelName, payload);
+                return;
+            }
+            if (channel === 'channel:events') {
+                try {
+                    const data = JSON.parse(message);
+                    if (data.topic !== 'order' && data.topic !== 'wallet') return;
+                    let delivered = 0;
+                    this.clients.forEach((client, cid) => {
+                        if (!client.authenticated) return;
+                        const uid = client.userId;
+                        const nid = client.userData?.sub?.network_id ?? client.userData?.network_id ?? null;
+                        const targets = [data.user_id, data.user_network_id];
+                        const match = targets.includes(uid) || (nid !== null && targets.includes(nid));
+                        if (!match) return;
+                        this.safeSend(cid, JSON.stringify(data));
+                        delivered++;
+                    });
+                    if (delivered > 0) {
+                        loggerWs.verbose(`events: ${data.topic} ${data.action || ''} -> ${delivered} client(s)`);
+                    }
+                } catch (err) {
+                    loggerWs.warn('channel:events dispatch error:', err.message);
+                }
+            }
         });
-    
+
         loggerWs.info('Redis PubSub connected');
     }
 

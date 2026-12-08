@@ -1,8 +1,8 @@
 {
     "api": {
         "url": "http://localhost:10010/v2",
-        "api_key": "bot_pk_100_1eb2d65bd4291f886f3b6755b49dca48",
-        "api_secret": "cdb0786d2418608913c32d23668afb21ceb99fa0bad0ab1a52ec46b2bc7411fa",
+        "api_key": "",
+        "api_secret": "",
         "user_id": 100
     },
     "strategy": {
