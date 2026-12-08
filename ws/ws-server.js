@@ -482,9 +482,7 @@ class UnifiedWSServer {
                         this.safeSend(cid, JSON.stringify(data));
                         delivered++;
                     });
-                    if (delivered > 0) {
-                        loggerWs.verbose(`events: ${data.topic} ${data.action || ''} -> ${delivered} client(s)`);
-                    }
+                    if (delivered > 0) loggerWs.verbose(`events: ${data.topic} ${data.action || ''} -> ${delivered} client(s)`);
                 } catch (err) {
                     loggerWs.warn('channel:events dispatch error:', err.message);
                 }
