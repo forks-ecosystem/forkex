@@ -476,11 +476,9 @@ class UnifiedWSServer {
                     let delivered = 0;
                     this.clients.forEach((client, cid) => {
                         if (!client.authenticated) return;
-                        const uid = client.userId;
-                        const nid = client.userData?.sub?.network_id ?? client.userData?.network_id ?? null;
-                        const targets = [data.user_id, data.user_network_id];
-                        const match = targets.includes(uid) || (nid !== null && targets.includes(nid));
-                        if (!match) return;
+                        // Сопоставление строго по kit id из JWT: publisher
+                        // адресует события по user_id, network_id в ключ не входит.
+                        if (client.userId !== data.user_id) return;
                         this.safeSend(cid, JSON.stringify(data));
                         delivered++;
                     });

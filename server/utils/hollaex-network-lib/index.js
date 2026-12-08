@@ -70,17 +70,13 @@ async function publishWalletEvent(userId, currencies) {
 				updated_at: r.updated_at
 			};
 		}
-		const targets = new Set([userId]);
-		if (users[0].network_id !== null && users[0].network_id !== undefined) targets.add(users[0].network_id);
-		for (const uid of targets) {
-			publisher.publish(EVENTS_CHANNEL, JSON.stringify({
-				topic: 'wallet',
-				user_id: uid,
-				user_network_id: users[0].network_id,
-				data,
-				time: moment().unix()
-			}));
-		}
+		publisher.publish(EVENTS_CHANNEL, JSON.stringify({
+			topic: 'wallet',
+			user_id: userId,
+			user_network_id: users[0].network_id,
+			data,
+			time: moment().unix()
+		}));
 	} catch (err) {
 		console.error('[ws-wallet] publish failed', userId, err.message);
 	}
@@ -114,20 +110,17 @@ async function publishOrderEvent(orderId, action) {
 			created_by: r.user_id,
 			network_id: r.network_id
 		};
-		// ws подписывается по networkId, а часть событий в ките публикуется по
-		// kit user_id — отправляем обоим, если они различаются.
-		const targets = new Set([r.user_id]);
-		if (r.network_id !== null && r.network_id !== undefined) targets.add(r.network_id);
-		for (const uid of targets) {
-			publisher.publish(EVENTS_CHANNEL, JSON.stringify({
-				topic: 'order',
-				action,
-				user_id: uid,
-				user_network_id: r.network_id,
-				data,
-				time: moment().unix()
-			}));
-		}
+		// Адресация — строго по kit user_id: ws-сервер сопоставляет клиента по
+		// sub.id из JWT. network_id отличается у части аккаунтов (2e9+id) и
+		// может совпасть с чужим kit id, поэтому в ключ доставки не идёт.
+		publisher.publish(EVENTS_CHANNEL, JSON.stringify({
+			topic: 'order',
+			action,
+			user_id: r.user_id,
+			user_network_id: r.network_id,
+			data,
+			time: moment().unix()
+		}));
 		console.log('[ws-order] published', action, r.order_id, data.status, 'user', r.user_id);
 	} catch (err) {
 		console.error('[ws-order] publish failed', orderId, err.message);
