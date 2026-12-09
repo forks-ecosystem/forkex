@@ -2333,6 +2333,27 @@ const fetchAnnouncements = (req, res) => {
 };
 
 
+const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
+const NODE_COIN_CURRENCIES = ['lbtc', 'rvn'];
+
+// Адрес депозита из нового кошелькового сервиса (HD, уникальный на пользователя).
+const nodeCoinAddress = async (user_id, currency) => {
+	const code = String(currency || '').toLowerCase();
+	if (!NODE_COIN_CURRENCIES.includes(code)) return null;
+	try {
+		const response = await fetch(`${NODE_COIN_URL}/v1/addresses`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ coin: code, user_id }),
+		});
+		if (!response.ok) return null;
+		const data = await response.json();
+		return data.address || null;
+	} catch (err) {
+		return null;
+	}
+};
+
 const getUserWalletAddresses = async (req, res) => {
 	const user_id = req.auth.sub.id;
 	const { currency, network } = req.swagger.params;
@@ -2348,23 +2369,39 @@ const getUserWalletAddresses = async (req, res) => {
 			query += ' AND network = :network';
 			replacements.network = network.value;
 		}
-		console.log('getUserWalletAddresses query:', query, replacements);
 		const result = await sequelize.query(query, { replacements, type: sequelize.QueryTypes.SELECT });
-		console.log('getUserWalletAddresses result:', JSON.stringify(result));
 		const addresses = {};
 		for (const row of result) {
-			if (!addresses[row.currency]) {
-				addresses[row.currency] = {};
-			}
+			if (!addresses[row.currency]) addresses[row.currency] = {};
 			addresses[row.currency][row.network || 'main'] = row.address;
 		}
+
+		// Новый контур: LBTC/RVN выдаются из node-coin, адрес сохраняется в user_wallets.
+		const targets = currency && currency.value
+			? [String(currency.value).toLowerCase()]
+			: NODE_COIN_CURRENCIES.slice();
+		for (const code of targets) {
+			if (!NODE_COIN_CURRENCIES.includes(code)) continue;
+			const address = await nodeCoinAddress(user_id, code);
+			if (!address) continue;
+			const net = (network && network.value) ? network.value : 'main';
+			addresses[code] = addresses[code] || {};
+			addresses[code][net] = address;
+			await sequelize.query(
+				`INSERT INTO user_wallets (user_id, currency, address, network, is_valid, created_at, updated_at)
+				 VALUES (:userId, :currency, :address, :network, true, now(), now())
+				 ON CONFLICT (user_id, currency) WHERE (purpose IS NULL OR purpose = '')
+				 DO UPDATE SET address = EXCLUDED.address, updated_at = now()`,
+				{ replacements: { userId: user_id, currency: code, address, network: net } }
+			).catch(() => null);
+		}
+
 		return res.json(addresses);
 	} catch (err) {
 		loggerUser.error(req.uuid, 'controllers/user/getUserWalletAddresses', err.message);
 		return res.json({});
 	}
 };
-
 
 const getUserWallet = (req, res) => {
 	const user_id = req.auth.sub.id;
