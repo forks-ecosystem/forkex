@@ -1840,13 +1840,22 @@ const createUserCryptoAddressByKitId = async (kitId, crypto, opts = {
 		// Node-owned address. The key is derived inside the node wallet (and
 		// backed up with it); the old local generate.js returned the key once in
 		// the API response and never persisted it, so the address was unspendable.
-		if (String(crypto).toLowerCase() === 'rvn') {
-			const { createNodeOwnedRvnAddress } = require('./rvn-node-address');
-			result = { address: await createNodeOwnedRvnAddress(), publicKey: '', privateKey: '', mnemonic: '' };
-		} else {
-			const { createNodeOwnedLbtcAddress } = require('./lbtc-node-address');
-			result = { address: await createNodeOwnedLbtcAddress(), publicKey: '', privateKey: '', mnemonic: '' };
+		// LBTC/RVN обслуживает node-coin: HD-адрес на пользователя, ключи
+		// только в signer. Прямая генерация в кошельке ноды отключена.
+		const nodeCoinUrl = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
+		const response = await fetch(`${nodeCoinUrl}/v1/addresses`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ coin: String(crypto).toLowerCase(), user_id: kitId }),
+		});
+		if (!response.ok) {
+			throw new Error(`node-coin address request failed: ${response.status}`);
 		}
+		const data = await response.json();
+		if (!data.address) {
+			throw new Error('node-coin returned no address');
+		}
+		result = { address: data.address, publicKey: '', privateKey: '', mnemonic: '' };
 	} else {
 		result = await generateWallet(kitId, crypto, opts ? opts.network : null);
 	}
