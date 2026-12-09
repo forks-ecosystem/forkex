@@ -2334,7 +2334,7 @@ const fetchAnnouncements = (req, res) => {
 
 
 const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
-const NODE_COIN_CURRENCIES = ['lbtc', 'rvn'];
+const NODE_COIN_CURRENCIES = ['lbtc', 'rvn', 'usdt'];
 
 // Адрес депозита из нового кошелькового сервиса (HD, уникальный на пользователя).
 const nodeCoinAddress = async (user_id, currency) => {
