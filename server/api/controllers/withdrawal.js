@@ -83,6 +83,61 @@ const getUserWithdrawalCode = (req, res) => {
 };
 
 
+
+// LBTC/RVN выводы обслуживает node-coin: заявка -> резерв UTXO -> подпись ->
+// broadcast -> дебет баланса через outbox. Старый путь для этих монет
+// отключён, чтобы не было двойного списания и обхода лимитов.
+const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
+const NODE_COIN_CURRENCIES = ['lbtc', 'rvn'];
+
+const submitNodeCoinWithdrawal = async (withdrawal) => {
+	const sats = Math.round(Number(withdrawal.amount) * 1e8);
+	const idempotencyKey = `kit:${withdrawal.transaction_id || `${withdrawal.user_id}-${Date.now()}`}`;
+	const response = await fetch(`${NODE_COIN_URL}/v1/withdrawals`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			'Idempotency-Key': idempotencyKey,
+		},
+		body: JSON.stringify({
+			coin: String(withdrawal.currency).toLowerCase(),
+			user_id: withdrawal.user_id,
+			address: withdrawal.address,
+			amount: sats,
+		}),
+	});
+	if (!response.ok) {
+		const body = await response.json().catch(() => ({}));
+		throw new Error(body.error || `node-coin withdrawal failed: ${response.status}`);
+	}
+	return response.json();
+};
+
+const recordNodeCoinWithdrawal = async (withdrawal, result) => {
+	const sequelize = require('/app/db/models').sequelize;
+	const coins = await sequelize.query(
+		'SELECT id FROM coins WHERE lower(symbol) = :symbol LIMIT 1',
+		{ replacements: { symbol: String(withdrawal.currency).toLowerCase() }, type: sequelize.QueryTypes.SELECT }
+	);
+	const coinId = coins[0] ? coins[0].id : null;
+	const feeCoin = Number(result.fee || 0) / 1e8;
+	await sequelize.query(
+		`INSERT INTO withdrawals (user_id, coin_id, amount, status, address, tx_hash, fee, created_at, updated_at, network_fee, exchange_fee)
+		 VALUES (:user_id, :coin_id, :amount, 'completed', :address, :tx_hash, :fee, now(), now(), :network_fee, 0)`,
+		{
+			replacements: {
+				user_id: withdrawal.user_id,
+				coin_id: coinId,
+				amount: Number(withdrawal.amount),
+				address: withdrawal.address,
+				tx_hash: result.txid || null,
+				fee: feeCoin,
+				network_fee: feeCoin,
+			},
+		}
+	);
+};
+
 const requestWithdrawal = (req, res) => {
 	loggerWithdrawals.verbose(
 		req.uuid,
@@ -160,6 +215,15 @@ const performWithdrawal = (req, res) => {
 			}
 			if (user.verification_level < 1) {
 				throw new Error('User must upgrade verification level to perform a withdrawal');
+			}
+
+			if (NODE_COIN_CURRENCIES.includes(String(withdrawal.currency).toLowerCase())) {
+				const result = await submitNodeCoinWithdrawal(withdrawal);
+				await recordNodeCoinWithdrawal(withdrawal, result);
+				res.json({ message: 'Success', txid: result.txid, status: result.status });
+				const done = new Error('node-coin withdrawal handled');
+				done.handled = true;
+				throw done;
 			}
 
 			return all([
@@ -258,6 +322,9 @@ const performWithdrawal = (req, res) => {
 			});
 		})
 		.catch((err) => {
+			if (err && err.handled) {
+				return;
+			}
 			loggerWithdrawals.error(
 				req.uuid,
 				'controller/withdrawals/performWithdrawal',
