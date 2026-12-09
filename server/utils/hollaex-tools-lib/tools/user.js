@@ -1836,7 +1836,7 @@ const createUserCryptoAddressByKitId = async (kitId, crypto, opts = {
 }) => {
 	const { generateWallet } = require('../../../wallets/generate');
 	let result;
-	if (['lbtc', 'rvn', 'usdt'].includes(String(crypto).toLowerCase())) {
+	if (String(crypto).toLowerCase() === 'lbtc' || String(crypto).toLowerCase() === 'rvn') {
 		// Node-owned address. The key is derived inside the node wallet (and
 		// backed up with it); the old local generate.js returned the key once in
 		// the API response and never persisted it, so the address was unspendable.
