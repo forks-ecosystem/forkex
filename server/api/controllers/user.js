@@ -2385,7 +2385,7 @@ const getUserWalletAddresses = async (req, res) => {
 			const address = await nodeCoinAddress(user_id, code);
 			if (!address) continue;
 			const net = (network && network.value) ? network.value : 'main';
-			addresses[code] = addresses[code] || {};
+			addresses[code] = {};
 			addresses[code][net] = address;
 			await sequelize.query(
 				`INSERT INTO user_wallets (user_id, currency, address, network, is_valid, created_at, updated_at)
