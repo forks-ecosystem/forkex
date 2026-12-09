@@ -43,7 +43,7 @@ router.post('/ledger/credit', async (req, res) => {
 		return res.status(422).json({ error: 'MISSING_FIELDS' });
 	}
 	const value = Number(amount);
-	if (!Number.isSafeInteger(value) || value <= 0) {
+	if (!Number.isFinite(value) || value <= 0) {
 		return res.status(422).json({ error: 'INVALID_AMOUNT' });
 	}
 
@@ -81,6 +81,42 @@ router.post('/ledger/credit', async (req, res) => {
 			await transaction.commit();
 			logger.info('internal ledger revert applied', { idempotency_key, user_id: row.user_id, coin });
 			return res.json({ applied: true, reverted: true });
+		}
+
+		if (event === 'withdrawal.settled') {
+			const [inserted] = await db.sequelize.query(
+				`INSERT INTO node_coin_debits (idempotency_key, coin, user_id, amount, txid)
+				 VALUES ($1, $2, $3, $4, $5)
+				 ON CONFLICT (idempotency_key) DO NOTHING
+				 RETURNING idempotency_key`,
+				{
+					bind: [idempotency_key, coin, user_id, value, txid || null],
+					type: db.Sequelize.QueryTypes.INSERT,
+					transaction,
+				}
+			);
+			if (!inserted || !inserted.length) {
+				await transaction.commit();
+				return res.json({ applied: false, reason: 'duplicate' });
+			}
+			await db.sequelize.query(
+				`UPDATE balances
+				    SET balance = balance - $3, available = available - $3, updated_at = now()
+				  WHERE user_id = $1 AND currency = $2`,
+				{ bind: [user_id, coin, value], type: db.Sequelize.QueryTypes.UPDATE, transaction }
+			);
+			await db.sequelize.query(
+				`INSERT INTO transactions (user_id, type, amount, currency, status, description, tx_hash, metadata)
+				 VALUES ($1, 'withdrawal', $2, $3, 'completed', 'Node Coin withdrawal', $4, $5::jsonb)`,
+				{
+					bind: [user_id, value, coin, txid || null, JSON.stringify({ idempotency_key })],
+					type: db.Sequelize.QueryTypes.INSERT,
+					transaction,
+				}
+			);
+			await transaction.commit();
+			logger.info('internal ledger withdrawal debit applied', { idempotency_key, user_id, coin, value });
+			return res.json({ applied: true, debited: true });
 		}
 
 		const [inserted] = await db.sequelize.query(
