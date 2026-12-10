@@ -64,8 +64,6 @@ class OrderEntry extends Component {
 			orderFees: 0,
 			outsideFormError: '',
 			orderType: 'regular',
-			crossWarningKey: null,
-			crossWarningHidden: false,
 		};
 	}
 
@@ -82,22 +80,6 @@ class OrderEntry extends Component {
 	}
 
 	componentDidUpdate(prevProps) {
-		const crossWarning = this.getCrossWarning();
-		const crossWarningText = crossWarning
-			? this.props.side === 'sell'
-				? `Your limit ${crossWarning.price} is at or below the best bid ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
-				: `Your limit ${crossWarning.price} is at or above the best ask ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
-			: null;
-		if (!crossWarningText && this.state.crossWarningKey) {
-			this.setState({ crossWarningKey: null, crossWarningHidden: false });
-		} else if (crossWarningText && crossWarningText !== this.state.crossWarningKey) {
-			clearTimeout(this._crossWarningTimer);
-			this.setState({ crossWarningKey: crossWarningText, crossWarningHidden: false });
-			this._crossWarningTimer = setTimeout(
-				() => this.setState({ crossWarningHidden: true }),
-				7000
-			);
-		}
 		if (prevProps.pair !== this.props.pair) {
 			// При смене пары сбрасываем цену и размер
 			const { change } = this.props;
@@ -746,9 +728,7 @@ class OrderEntry extends Component {
 				? `Your limit ${crossWarning.price} is at or below the best bid ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
 				: `Your limit ${crossWarning.price} is at or above the best ask ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
 			: null;
-		const showCrossWarning =
-			Boolean(crossWarningText) &&
-			!(this.state.crossWarningHidden && this.state.crossWarningKey === crossWarningText);
+		const showCrossWarning = Boolean(crossWarningText);
 
 		return (
 			<div
@@ -801,12 +781,9 @@ class OrderEntry extends Component {
 							style={{
 								margin: '0 12px 10px',
 								padding: '10px 14px',
-								borderRadius: 6,
-								background: 'rgba(20, 20, 20, 0.96)',
 								color: '#f0b429',
 								fontSize: 12,
 								lineHeight: 1.35,
-								boxShadow: '0 -2px 12px rgba(0,0,0,0.35)',
 								pointerEvents: 'auto',
 							}}
 						>
