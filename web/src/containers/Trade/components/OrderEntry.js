@@ -80,6 +80,22 @@ class OrderEntry extends Component {
 	}
 
 	componentDidUpdate(prevProps) {
+		const warning = this.getCrossWarning();
+		const warningText = warning
+			? this.props.side === 'sell'
+				? `Your limit ${warning.price} is at or below the best bid ${warning.exec}: this order will execute immediately at ${warning.exec} (${warning.pct}% better than your limit).`
+				: `Your limit ${warning.price} is at or above the best ask ${warning.exec}: this order will execute immediately at ${warning.exec} (${warning.pct}% better than your limit).`
+			: null;
+		if (warningText) {
+			if (warningText !== this.state.crossWarningText) {
+				this.setState({ crossWarningText: warningText });
+			}
+			clearTimeout(this._crossWarningTimer);
+			this._crossWarningTimer = setTimeout(
+				() => this.setState({ crossWarningText: null }),
+				7000
+			);
+		}
 		if (prevProps.pair !== this.props.pair) {
 			// При смене пары сбрасываем цену и размер
 			const { change } = this.props;
@@ -728,7 +744,7 @@ class OrderEntry extends Component {
 				? `Your limit ${crossWarning.price} is at or below the best bid ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
 				: `Your limit ${crossWarning.price} is at or above the best ask ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
 			: null;
-		const showCrossWarning = Boolean(crossWarningText);
+		const showCrossWarning = Boolean(this.state.crossWarningText);
 
 		return (
 			<div
@@ -767,28 +783,14 @@ class OrderEntry extends Component {
 				{showCrossWarning && (
 					<div
 						style={{
-							position: 'fixed',
-							left: 0,
-							right: 0,
-							bottom: 96,
-							zIndex: 2000,
-							display: 'flex',
-							justifyContent: 'center',
-							pointerEvents: 'none',
+							margin: '8px 0 0',
+							color: '#f0b429',
+							fontSize: 12,
+							lineHeight: 1.35,
+							textAlign: 'center',
 						}}
 					>
-						<div
-							style={{
-								margin: '0 12px',
-								padding: '10px 14px',
-								color: '#f0b429',
-								fontSize: 12,
-								lineHeight: 1.35,
-								pointerEvents: 'auto',
-							}}
-						>
-							{crossWarningText}
-						</div>
+						{this.state.crossWarningText}
 					</div>
 				)}
 			</div>
