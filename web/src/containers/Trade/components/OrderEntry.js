@@ -64,6 +64,8 @@ class OrderEntry extends Component {
 			orderFees: 0,
 			outsideFormError: '',
 			orderType: 'regular',
+			crossWarningKey: null,
+			crossWarningHidden: false,
 		};
 	}
 
@@ -80,6 +82,22 @@ class OrderEntry extends Component {
 	}
 
 	componentDidUpdate(prevProps) {
+		const crossWarning = this.getCrossWarning();
+		const crossWarningText = crossWarning
+			? this.props.side === 'sell'
+				? `Your limit ${crossWarning.price} is at or below the best bid ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
+				: `Your limit ${crossWarning.price} is at or above the best ask ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
+			: null;
+		if (!crossWarningText && this.state.crossWarningKey) {
+			this.setState({ crossWarningKey: null, crossWarningHidden: false });
+		} else if (crossWarningText && crossWarningText !== this.state.crossWarningKey) {
+			clearTimeout(this._crossWarningTimer);
+			this.setState({ crossWarningKey: crossWarningText, crossWarningHidden: false });
+			this._crossWarningTimer = setTimeout(
+				() => this.setState({ crossWarningHidden: true }),
+				7000
+			);
+		}
 		if (prevProps.pair !== this.props.pair) {
 			// При смене пары сбрасываем цену и размер
 			const { change } = this.props;
@@ -722,6 +740,16 @@ class OrderEntry extends Component {
 
 		// Баланс может содержать только часть валют (локальные lbtc/rvn),
 		// поэтому отсутствие ключа не блокирует форму — показываем 0.
+		const crossWarning = this.getCrossWarning();
+		const crossWarningText = crossWarning
+			? side === 'sell'
+				? `Your limit ${crossWarning.price} is at or below the best bid ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
+				: `Your limit ${crossWarning.price} is at or above the best ask ${crossWarning.exec}: this order will execute immediately at ${crossWarning.exec} (${crossWarning.pct}% better than your limit).`
+			: null;
+		const showCrossWarning =
+			Boolean(crossWarningText) &&
+			!(this.state.crossWarningHidden && this.state.crossWarningKey === crossWarningText);
+
 		return (
 			<div
 				className={classnames(
@@ -742,30 +770,6 @@ class OrderEntry extends Component {
 					outsideFormError={outsideFormError}
 					orderType={orderType}
 				>
-					{(() => {
-						const w = this.getCrossWarning();
-						if (!w) return null;
-						const text =
-							side === 'sell'
-								? `Your limit ${w.price} is at or below the best bid ${w.exec}: this order will execute immediately at ${w.exec} (${w.pct}% better than your limit).`
-								: `Your limit ${w.price} is at or above the best ask ${w.exec}: this order will execute immediately at ${w.exec} (${w.pct}% better than your limit).`;
-						return (
-							<div
-								style={{
-									margin: '8px 0',
-									padding: '8px 10px',
-									border: '1px solid #f0b429',
-									borderRadius: 4,
-									background: 'rgba(240, 180, 41, 0.12)',
-									color: '#f0b429',
-									fontSize: 12,
-									lineHeight: 1.35,
-								}}
-							>
-								{text}
-							</div>
-						);
-					})()}
 					<Review
 						side={side}
 						price={price}
@@ -780,6 +784,37 @@ class OrderEntry extends Component {
 						symbol={side === 'buy' ? pair_base_display : pair_2_display}
 					/>
 				</Form>
+				{showCrossWarning && (
+					<div
+						style={{
+							position: 'fixed',
+							left: 0,
+							right: 0,
+							bottom: 0,
+							zIndex: 2000,
+							display: 'flex',
+							justifyContent: 'center',
+							pointerEvents: 'none',
+						}}
+					>
+						<div
+							style={{
+								margin: '0 12px 10px',
+								padding: '10px 14px',
+								border: '1px solid #f0b429',
+								borderRadius: 6,
+								background: 'rgba(20, 20, 20, 0.96)',
+								color: '#f0b429',
+								fontSize: 12,
+								lineHeight: 1.35,
+								boxShadow: '0 -2px 12px rgba(0,0,0,0.35)',
+								pointerEvents: 'auto',
+							}}
+						>
+							{crossWarningText}
+						</div>
+					</div>
+				)}
 			</div>
 		);
 	}
