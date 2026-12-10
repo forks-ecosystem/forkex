@@ -770,7 +770,7 @@ class OrderEntry extends Component {
 							position: 'fixed',
 							left: 0,
 							right: 0,
-							bottom: 0,
+							bottom: 96,
 							zIndex: 2000,
 							display: 'flex',
 							justifyContent: 'center',
@@ -779,7 +779,7 @@ class OrderEntry extends Component {
 					>
 						<div
 							style={{
-								margin: '0 12px 10px',
+								margin: '0 12px',
 								padding: '10px 14px',
 								color: '#f0b429',
 								fontSize: 12,
