@@ -801,7 +801,6 @@ class OrderEntry extends Component {
 							style={{
 								margin: '0 12px 10px',
 								padding: '10px 14px',
-								border: '1px solid #f0b429',
 								borderRadius: 6,
 								background: 'rgba(20, 20, 20, 0.96)',
 								color: '#f0b429',
