@@ -37,6 +37,7 @@ const WS_ORDER_STATUS = {
 	'new': 'new',
 	'open': 'open',
 	'partially-filled': 'pfilled',
+	'filling': 'pfilled',
 	'closed': 'filled',
 	'canceled': 'canceled'
 };
@@ -1033,7 +1034,7 @@ RETURNING order_id;
                        GREATEST(size - COALESCE(accepted_amount, 0), 0) AS remaining
                 FROM orders
                 WHERE pair_id = $1 AND side = 'sell'
-                  AND status IN ('open', 'partially-filled')
+                  AND status IN ('open', 'partially-filled', 'filling')
                   AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
                   AND price <= $2
                 ORDER BY price ASC, created_at ASC
@@ -1046,7 +1047,7 @@ RETURNING order_id;
                        GREATEST(size - COALESCE(accepted_amount, 0), 0) AS remaining
                 FROM orders
                 WHERE pair_id = $1 AND side = 'buy'
-                  AND status IN ('open', 'partially-filled')
+                  AND status IN ('open', 'partially-filled', 'filling')
                   AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
                   AND price >= $2
                 ORDER BY price DESC, created_at ASC
@@ -1114,7 +1115,7 @@ RETURNING order_id;
                 `UPDATE orders
                     SET accepted_amount = $2,
                         accepted = true,
-                        status = CASE WHEN $2 >= size THEN 'closed' ELSE 'partially-filled' END,
+                        status = CASE WHEN $2 >= size THEN 'closed' ELSE 'filling' END,
                         updated_at = NOW()
                   WHERE order_id = $1`,
                 { bind: [maker.order_id, makerAccepted], type: db.QueryTypes.UPDATE, transaction: t }
@@ -1222,7 +1223,7 @@ RETURNING order_id;
             `UPDATE orders
                 SET accepted_amount = $2,
                     accepted = true,
-                    status = CASE WHEN $2 >= size THEN 'closed' ELSE 'partially-filled' END,
+                    status = CASE WHEN $2 >= size THEN 'closed' ELSE 'filling' END,
                     updated_at = NOW()
               WHERE order_id = $1`,
             { bind: [takerOrderId, takerFilled], type: db.QueryTypes.UPDATE, transaction: t }

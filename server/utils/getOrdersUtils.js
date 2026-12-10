@@ -7,7 +7,7 @@ const { Op } = require('sequelize');
 // в счётчике открытых ордеров. Частично исполненная заявка остаётся
 // активной: её исходный size сохраняется, а исполненный объём — в
 // accepted_amount (см. matching engine в hollaex-network-lib).
-const ACTIVE_ORDER_STATUSES = ['open', 'partially-filled'];
+const ACTIVE_ORDER_STATUSES = ['open', 'partially-filled', 'filling'];
 
 const isOpenQuery = (open) => {
   if (open === true || open === 'true' || open === 1 || open === '1') return true;

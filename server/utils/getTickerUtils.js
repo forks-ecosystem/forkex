@@ -39,7 +39,7 @@ async function getTickerUtils(symbol) {
         const openOrders = await Order.findAll({
             where: {
                 pair_id: pair.id,
-                status: { [Op.in]: ['open', 'partially-filled'] }
+                status: { [Op.in]: ['open', 'partially-filled', 'filling'] }
             },
             attributes: ['side', 'price'],
             raw: true

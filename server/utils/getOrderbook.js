@@ -22,7 +22,7 @@ const getOrderbookUtils = async (params) => {
     const rows = await Order.findAll({
         where: {
             pair_id: pair.id,
-            status: { [Op.in]: ['open', 'partially-filled'] }
+            status: { [Op.in]: ['open', 'partially-filled', 'filling'] }
         },
         attributes: ['side', 'price', 'size', 'accepted_amount'],
         raw: true
