@@ -94,13 +94,13 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 		r.recordOrderEvent(orderData, models.EventOrderFilled)
 	} else if filledQty > fillEpsilon {
 		// Частичное исполнение: исходный size сохраняется, исполненный объём
-		// пишется в accepted_amount, заявка остаётся в стакане как
-		// partially-filled (если не IOC).
+		// пишется в accepted_amount, заявка остаётся в стакане как filling
+		// (если не IOC).
 		_, _ = r.db.Exec(ctx,
 			`UPDATE orders
 			    SET accepted_amount = $1, accepted = true,
-			        status = 'partially-filled', updated_at = NOW()
-			  WHERE order_id = $2 AND status IN ('open', 'partially-filled')`,
+			        status = 'filling', updated_at = NOW()
+			  WHERE order_id = $2 AND status IN ('open', 'partially-filled', 'filling')`,
 			filledQty, orderID)
 		if ioc {
 			if err := r.CancelOrder(orderID); err != nil {
@@ -132,27 +132,27 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 	var query string
 	if orderData.Side == "buy" {
 		query = `
-			SELECT id, order_id, user_id, config_id, bot_user_id, symbol, side, price,
-			       size, quantity, COALESCE(accepted_amount, 0) AS accepted_amount
+			SELECT id, order_id, user_id, COALESCE(config_id,0) AS config_id, COALESCE(bot_user_id,0) AS bot_user_id, symbol, side, price,
+			       size, COALESCE(quantity, 0) AS quantity, COALESCE(accepted_amount, 0) AS accepted_amount
 			FROM orders
-			WHERE pair_id = $1 AND status IN ('open', 'partially-filled')
+			WHERE pair_id = $1 AND status IN ('open', 'partially-filled', 'filling')
 			  AND side = 'sell'
 			  AND price <= $2
 			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
-			  AND config_id <> $3 AND bot_user_id <> $4
+			  AND (config_id IS DISTINCT FROM $3) AND (bot_user_id IS DISTINCT FROM $4)
 			ORDER BY price ASC, created_at ASC
 			LIMIT 50
 		`
 	} else {
 		query = `
-			SELECT id, order_id, user_id, config_id, bot_user_id, symbol, side, price,
-			       size, quantity, COALESCE(accepted_amount, 0) AS accepted_amount
+			SELECT id, order_id, user_id, COALESCE(config_id,0) AS config_id, COALESCE(bot_user_id,0) AS bot_user_id, symbol, side, price,
+			       size, COALESCE(quantity, 0) AS quantity, COALESCE(accepted_amount, 0) AS accepted_amount
 			FROM orders
-			WHERE pair_id = $1 AND status IN ('open', 'partially-filled')
+			WHERE pair_id = $1 AND status IN ('open', 'partially-filled', 'filling')
 			  AND side = 'buy'
 			  AND price >= $2
 			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
-			  AND config_id <> $3 AND bot_user_id <> $4
+			  AND (config_id IS DISTINCT FROM $3) AND (bot_user_id IS DISTINCT FROM $4)
 			ORDER BY price DESC, created_at ASC
 			LIMIT 50
 		`
@@ -191,7 +191,7 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 // Возвращает false, если заявка уже была изменена конкурирующим исполнением.
 func (r *OrderRepository) decrementRestingOrder(ctx context.Context, rest OrderData, matched float64) bool {
 	newAccepted := rest.AcceptedAmount + matched
-	status := "partially-filled"
+	status := "filling"
 	if newAccepted >= rest.Size-fillEpsilon {
 		newAccepted = rest.Size
 		status = "closed"
@@ -200,7 +200,7 @@ func (r *OrderRepository) decrementRestingOrder(ctx context.Context, rest OrderD
 		`UPDATE orders
 		    SET accepted_amount = $1, accepted = true, status = $2, updated_at = NOW()
 		  WHERE id = $3
-		    AND status IN ('open', 'partially-filled')
+		    AND status IN ('open', 'partially-filled', 'filling')
 		    AND COALESCE(accepted_amount, 0) = $4`,
 		newAccepted, status, rest.ID, rest.AcceptedAmount)
 	if err != nil {
@@ -219,7 +219,7 @@ func (r *OrderRepository) finalizeTakerOrder(ctx context.Context, orderID, statu
 	_, err := r.db.Exec(ctx,
 		`UPDATE orders
 		    SET status = $1, accepted = true, accepted_amount = $2, updated_at = NOW()
-		  WHERE order_id = $3 AND status IN ('open', 'partially-filled')`,
+		  WHERE order_id = $3 AND status IN ('open', 'partially-filled', 'filling')`,
 		status, acceptedAmount, orderID)
 	if err != nil {
 		log.Printf("[Matching] Failed to finalize taker order %s: %v", orderID, err)
@@ -263,13 +263,22 @@ func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, p
 		RETURNING id
 	`
 
+	makerID := maker.UserID
+	if makerID == 0 {
+		makerID = maker.BotUserID
+	}
+	takerID := taker.UserID
+	if takerID == 0 {
+		takerID = taker.BotUserID
+	}
+
 	var tradeID int
 	err = r.db.QueryRow(ctx, query,
 		taker.Side, taker.Symbol, quantity, price,
 		makerUUID, takerUUID, now,
 		makerFee, takerFee,
 		quoteCoin, quoteCoin,
-		true, maker.BotUserID, taker.BotUserID,
+		true, makerID, takerID,
 		1, 1,
 		taker.PairID, now, now,
 		quantity, taker.Side,
@@ -280,7 +289,7 @@ func (r *OrderRepository) insertMatchedTrade(maker, taker OrderData, quantity, p
 	}
 
 	log.Printf("[Matching] REAL TRADE #%d: %s %.8f %s @ %.8f (maker #%d, taker #%d)",
-		tradeID, taker.Side, quantity, taker.Symbol, price, maker.BotUserID, taker.BotUserID)
+		tradeID, taker.Side, quantity, taker.Symbol, price, makerID, takerID)
 
 	r.updateCandle5m(ctx, taker.PairID, price, quantity, now)
 
