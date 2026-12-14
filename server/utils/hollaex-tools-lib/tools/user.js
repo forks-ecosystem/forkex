@@ -1842,10 +1842,14 @@ const createUserCryptoAddressByKitId = async (kitId, crypto, opts = {
 		// the API response and never persisted it, so the address was unspendable.
 		// LBTC/RVN обслуживает node-coin: HD-адрес на пользователя, ключи
 		// только в signer. Прямая генерация в кошельке ноды отключена.
-		const nodeCoinUrl = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
+		const nodeCoinUrl = process.env.NODE_COIN_URL || 'http://172.18.0.1:8054';
+		const walletAgentToken = process.env.WALLET_AGENT_TOKEN || '';
 		const response = await fetch(`${nodeCoinUrl}/v1/addresses`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: {
+				'Content-Type': 'application/json',
+				...(walletAgentToken ? { 'X-Agent-Token': walletAgentToken } : {}),
+			},
 			body: JSON.stringify({ coin: String(crypto).toLowerCase(), user_id: kitId }),
 		});
 		if (!response.ok) {

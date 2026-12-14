@@ -87,7 +87,8 @@ const getUserWithdrawalCode = (req, res) => {
 // LBTC/RVN выводы обслуживает node-coin: заявка -> резерв UTXO -> подпись ->
 // broadcast -> дебет баланса через outbox. Старый путь для этих монет
 // отключён, чтобы не было двойного списания и обхода лимитов.
-const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
+const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8054';
+const WALLET_AGENT_TOKEN = process.env.WALLET_AGENT_TOKEN || '';
 const NODE_COIN_CURRENCIES = ['lbtc', 'rvn'];
 
 const submitNodeCoinWithdrawal = async (withdrawal) => {
@@ -98,6 +99,7 @@ const submitNodeCoinWithdrawal = async (withdrawal) => {
 		headers: {
 			'Content-Type': 'application/json',
 			'Idempotency-Key': idempotencyKey,
+			...(WALLET_AGENT_TOKEN ? { 'X-Agent-Token': WALLET_AGENT_TOKEN } : {}),
 		},
 		body: JSON.stringify({
 			coin: String(withdrawal.currency).toLowerCase(),

@@ -2333,7 +2333,8 @@ const fetchAnnouncements = (req, res) => {
 };
 
 
-const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8055';
+const NODE_COIN_URL = process.env.NODE_COIN_URL || 'http://172.18.0.1:8054';
+const WALLET_AGENT_TOKEN = process.env.WALLET_AGENT_TOKEN || '';
 const NODE_COIN_CURRENCIES = ['lbtc', 'rvn', 'usdt'];
 
 // Адрес депозита из нового кошелькового сервиса (HD, уникальный на пользователя).
@@ -2343,7 +2344,10 @@ const nodeCoinAddress = async (user_id, currency) => {
 	try {
 		const response = await fetch(`${NODE_COIN_URL}/v1/addresses`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: {
+				'Content-Type': 'application/json',
+				...(WALLET_AGENT_TOKEN ? { 'X-Agent-Token': WALLET_AGENT_TOKEN } : {}),
+			},
 			body: JSON.stringify({ coin: code, user_id }),
 		});
 		if (!response.ok) return null;
