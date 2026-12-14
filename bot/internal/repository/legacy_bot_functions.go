@@ -215,7 +215,7 @@ func GetUserOpenOrders(userID int, symbol string) ([]map[string]interface{}, err
         FROM orders
         WHERE user_id = $1
           AND symbol = $2
-          AND status = 'open'
+          AND status IN ('open', 'partially-filled', 'filling')
         ORDER BY created_at DESC
         LIMIT 50
     `, userID, symbol)
@@ -305,7 +305,7 @@ func (c *ForkexClient) SimulateOrderFill(symbol string, currentPrice float64) {
                          AND o.user_id = bp.bot_user_id
         JOIN pairs p ON o.symbol = p.name
         WHERE o.symbol = $1
-          AND o.status = 'open'
+          AND o.status IN ('open', 'partially-filled', 'filling')
           AND (
             (o.side = 'buy' AND o.price >= $2) OR
             (o.side = 'sell' AND o.price <= $2)

@@ -214,7 +214,7 @@ func (r *OrderRepository) GetActiveOrders(configID int) ([]OrderData, error) {
             created_at, updated_at, quantity
         FROM orders
         WHERE config_id = $1
-          AND status IN ('pending', 'open', 'partially-filled')
+          AND status IN ('pending', 'open', 'partially-filled', 'filling')
         ORDER BY created_at DESC
         LIMIT 50
     `
@@ -273,7 +273,7 @@ func (r *OrderRepository) CancelOldOrders(configID int, maxAgeMinutes int) (int,
         SET status = 'canceled',
             updated_at = NOW()
         WHERE config_id = $1
-          AND status IN ('pending', 'open')
+          AND status IN ('pending', 'open', 'partially-filled', 'filling')
           AND created_at < NOW() - ($2 * INTERVAL '1 minute')
         RETURNING id, order_id, side, price, quantity
     `
@@ -324,7 +324,7 @@ func (r *OrderRepository) CancelOldOrdersByStrategy(strategy string, maxAgeMinut
             cancelled_at = NOW()
         WHERE bot_id > 0
           AND execution_strategy = $1
-          AND status IN ('pending', 'open')
+          AND status IN ('pending', 'open', 'partially-filled', 'filling')
           AND created_at < NOW() - INTERVAL '$2 minutes'
         RETURNING id, order_id
     `
@@ -388,7 +388,7 @@ func (r *OrderRepository) UpdateOrderStatus(orderID, status string, executedPric
                 accepted = true, 
                 accepted_amount = quantity,
                 updated_at = NOW()
-            WHERE order_id = $2 AND status = 'open'
+            WHERE order_id = $2 AND status IN ('open', 'partially-filled', 'filling')
         `
         
         result, err := r.db.Exec(ctx, query, status, orderID)
@@ -439,7 +439,7 @@ func (r *OrderRepository) _UpdateOrderStatus(orderID, status string, executedPri
                 accepted_amount = quantity,  -- ИСПРАВИТЬ: quantity а не quantity * price
                 updated_at = NOW(),
                 filled_at = NOW()
-            WHERE order_id = $2 AND status = 'open'
+            WHERE order_id = $2 AND status IN ('open', 'partially-filled', 'filling')
         `
     } else {
         query = `
@@ -497,7 +497,7 @@ func (r *OrderRepository) CancelOrder(orderID string) error {
         SET status = 'canceled',
             updated_at = $1
         WHERE order_id = $2
-          AND status IN ('pending', 'open', 'partially-filled')`
+          AND status IN ('pending', 'open', 'partially-filled', 'filling')`
 
     result, err := r.db.Exec(context.Background(), query, time.Now(), orderID)
     if err != nil {

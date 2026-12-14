@@ -8,9 +8,9 @@ BEGIN;
 -- 1. What each user's open orders reserve, per currency.
 --    buy  -> reserves quote (pair_2) = size * price * (1 + maker_fee)
 --    sell -> reserves base  (pair_base) = size * (1 + maker_fee)
---    HollaEx zeroes size/quantity once an order fills, so `size` on an active
---    order is the full remaining obligation. Verified over all 2.1M orders:
---    there has never been a partial fill, so accepted_amount is not subtracted.
+--    size is the original order amount; accepted_amount is the filled part.
+--    The lock is taken on the remaining amount (size - accepted_amount), so a
+--    partial fill releases exactly the filled portion.
 --    'partially-filled' is included because the engine's own book index
 --    (idx_orders_book_partial) treats it as active - ignoring it would hide
 --    an obligation exactly when it starts to matter.
@@ -27,13 +27,17 @@ BEGIN;
 CREATE OR REPLACE VIEW fx_order_locks AS
 SELECT t.user_id, t.cur, SUM(t.n)::numeric AS need
 FROM (
-    SELECT o.user_id, p.pair_2 AS cur, o.size * o.price * (1 + 2 * p.taker_fees) AS n
+    SELECT o.user_id, p.pair_2 AS cur,
+           GREATEST(o.size - COALESCE(o.accepted_amount, 0), 0)
+             * o.price * (1 + 2 * p.taker_fees) AS n
     FROM orders o JOIN pairs p ON p.id = o.pair_id
-    WHERE o.status IN ('open', 'partially-filled') AND o.side = 'buy'
+    WHERE o.status IN ('open', 'partially-filled', 'filling') AND o.side = 'buy'
     UNION ALL
-    SELECT o.user_id, p.pair_base, o.size * (1 + 2 * p.taker_fees)
+    SELECT o.user_id, p.pair_base,
+           GREATEST(o.size - COALESCE(o.accepted_amount, 0), 0)
+             * (1 + 2 * p.taker_fees)
     FROM orders o JOIN pairs p ON p.id = o.pair_id
-    WHERE o.status IN ('open', 'partially-filled') AND o.side = 'sell'
+    WHERE o.status IN ('open', 'partially-filled', 'filling') AND o.side = 'sell'
 ) t
 GROUP BY t.user_id, t.cur;
 
@@ -327,10 +331,10 @@ BEGIN
         -- A pending -> open flip also creates the obligation, so status changes
         -- must be watched too, not just size. A fill (size -> 0) and any
         -- decrease must never be touched.
-        IF NEW.status NOT IN ('open', 'partially-filled') THEN
+        IF NEW.status NOT IN ('open', 'partially-filled', 'filling') THEN
             RETURN NEW;
         END IF;
-        IF OLD.status IN ('open', 'partially-filled') THEN
+        IF OLD.status IN ('open', 'partially-filled', 'filling') THEN
             IF NEW.size <= OLD.size THEN
                 RETURN NEW;
             END IF;
@@ -358,7 +362,7 @@ BEGIN
       INTO v_res
       FROM orders o JOIN pairs p ON p.id = o.pair_id
      WHERE o.user_id = NEW.user_id
-       AND o.status IN ('open', 'partially-filled')
+       AND o.status IN ('open', 'partially-filled', 'filling')
        AND o.side = 'buy'
        AND p.pair_2 = v_cur;
     IF NEW.side <> 'buy' THEN
@@ -366,7 +370,7 @@ BEGIN
           INTO v_res
           FROM orders o JOIN pairs p ON p.id = o.pair_id
          WHERE o.user_id = NEW.user_id
-           AND o.status IN ('open', 'partially-filled')
+           AND o.status IN ('open', 'partially-filled', 'filling')
            AND o.side = 'sell'
            AND p.pair_base = v_cur;
     END IF;

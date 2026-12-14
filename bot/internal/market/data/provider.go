@@ -81,7 +81,7 @@ func (p *Provider) GetHumanPriceBounds(symbol string) (float64, float64, error) 
 			COALESCE(MAX(price) FILTER (WHERE side = 'sell'), 0)
 		FROM orders
 		WHERE pair_id = $1
-		  AND status IN ('open', 'partially-filled')
+		  AND status IN ('open', 'partially-filled', 'filling')
 		  AND (bot_user_id IS NULL OR bot_user_id = 0)
 	`, pairID).Scan(&bidFloor, &askCeiling)
 	if err != nil {
@@ -260,9 +260,10 @@ func (p *Provider) getCandlesByPair(ctx context.Context, pairID int, timeframe s
 // getOrderBookByPair получает стакан из реальных открытых ордеров
 func (p *Provider) getOrderBookByPair(ctx context.Context, pair_id int, depth int) (*market.OrderBook, error) {
     rows, err := p.db.Query(ctx, `
-        SELECT side, price, SUM(size)
+        SELECT side, price,
+               SUM(GREATEST(size - COALESCE(accepted_amount, 0), 0))
         FROM orders
-        WHERE pair_id = $1 AND status = 'open'
+        WHERE pair_id = $1 AND status IN ('open', 'partially-filled', 'filling')
         GROUP BY side, price
     `, pair_id)
     if err != nil {
