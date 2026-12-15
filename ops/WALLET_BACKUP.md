@@ -46,13 +46,34 @@ ssh forks.life "cat '$LATEST'" \
 
 1. Остановить `legacycoind` (и `legacycoreagent`, если он обращается к кошельку).
 2. Взять локальный файл из `/etc/lbtc-ops/wallet-backups` либо расшифровать
-   offsite-архив и распаковать нужный `*-wallet-*.json`.
+   offsite-архив и распаковать нужный `*-wallet-*.json` (или каталог `api/`).
 3. Положить файл как `wallet.json` в соответствующий кошелёк
    `/home/coin/.legacycoin/wallets/<name>/` (или в корень datadir для
    default-wallet), выставить владельца `coin:coin` и права `0644`/`0600` по
    принятой на хосте схеме.
-4. Запустить `legacycoind`, проверить `getwalletsummary`, балансы и
+4. Если восстанавливаются ключи USDT-депозитов, положить файлы
+   `api/usdt-customer-key-*.json` в `/etc/lbtc-ops/wallet-backups/api`
+   (каталог `0700`, владелец `999:999`, файлы `0600`): этот каталог
+   монтируется в `forkex-api` как `/var/lib/forkex/usdt-keys`.
+5. Запустить `legacycoind`, проверить `getwalletsummary`, балансы и
    `solvable` для classic/hybrid адресов.
 
 Не удаляйте старые offsite-архивы до проверки свежего и не заменяйте
 восстановление из seed: hybrid-ключи в seed не входят.
+
+## Проверка восстановления (restore drill)
+
+2026-12-15 выполнен restore drill последнего архива
+`lbtc-wallets-20261215-122351.tar.gz.enc` в отдельный временный каталог без
+останова живого `legacycoind`:
+
+- архив расшифрован ключом `/etc/lbtc-ops/wallet-backup.key` и распакован;
+- внутри 12 файлов `*-wallet-*.json` и 5 ключей
+  `api/usdt-customer-key-*.json`;
+- все JSON валидны, `sha256` всех 12 `wallet.json` и 5 ключей `api/`
+  совпадают с живыми файлами;
+- в восстановленных копиях сохранены hybrid-ключи (`exchange` 13,
+  `users` 6, `pool` 1), права файлов `0600`.
+
+Для планового restore drill используйте временный каталог и не подменяйте
+живые `wallet.json`; после распаковки сверяйте `sha256` и число hybrid-ключей.
