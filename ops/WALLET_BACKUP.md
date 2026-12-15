@@ -13,9 +13,12 @@
 - копирует `wallet.json` всех кошельков из `/home/coin/.legacycoin` и
   `/home/coin/.legacycoin/wallets/*/` в `/etc/lbtc-ops/wallet-backups`
   (каталог `0700`, файлы `0600`, хранение 14 дней);
-- упаковывает копии текущего запуска в tar.gz, шифрует AES-256-CBC
-  (`openssl enc -pbkdf2`) ключом `/etc/lbtc-ops/wallet-backup.key` и
-  отправляет по SSH в `~/lbtc-wallet-backups` на `forks.life`
+- упаковывает копии текущего запуска (и каталог `api/` с ключами
+  USDT-депозитов `usdt-customer-key-*.json`, которые монтируются в
+  `forkex-api` как `/var/lib/forkex/usdt-keys`, если он есть) в tar.gz,
+  шифрует AES-256-CBC (`openssl enc -pbkdf2`) ключом
+  `/etc/lbtc-ops/wallet-backup.key` и отправляет по SSH в
+  `~/lbtc-wallet-backups` на `forks.life`
   (`0700`, файл `0600`, хранение 14 дней).
 
 Параметры можно переопределить переменными `LBTC_WALLET_SRC`,

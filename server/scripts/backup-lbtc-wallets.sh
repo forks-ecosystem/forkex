@@ -45,7 +45,7 @@ if [ "${#created[@]}" -eq 0 ]; then
 fi
 
 chmod 600 "$DST"/*-wallet-*.json 2>/dev/null || true
-find "$DST" -name '*-wallet-*.json' -mtime +"$RETAIN_DAYS" -delete 2>/dev/null || true
+find "$DST" -maxdepth 1 -name '*-wallet-*.json' -mtime +"$RETAIN_DAYS" -delete 2>/dev/null || true
 
 if [ -n "$OFFSITE_HOST" ]; then
 	if [ ! -s "$KEY_FILE" ]; then
@@ -58,6 +58,12 @@ if [ -n "$OFFSITE_HOST" ]; then
 	for f in "${created[@]}"; do
 		rel+=("$(basename "$f")")
 	done
+	# Ключи USDT-депозитов, которые пишет forkex-api в примонтированный
+	# /var/lib/forkex/usdt-keys (локально — $DST/api), тоже уходят в
+	# шифрованный offsite-архив: без них средства пользователей не вывести.
+	if compgen -G "$DST/api/usdt-customer-key-*.json" >/dev/null; then
+		rel+=("api")
+	fi
 	tar -C "$DST" -czf "$tmp/wallets-$STAMP.tar.gz" "${rel[@]}"
 	openssl enc -aes-256-cbc -pbkdf2 -salt \
 		-pass "file:$KEY_FILE" \
