@@ -71,7 +71,14 @@ BEGIN
         RAISE EXCEPTION 'INVALID_SIZE_INCREMENT';
     END IF;
 
-    v_ref := COALESCE(NULLIF(p.price_target, 0), NULLIF(p.estimated_price, 0));
+    -- Для статических/ручных пар и пар с плавным якорем ориентир — price_target.
+    -- Для биржевых оракулов без price_anchor (price_anchor = false) цель может
+    -- отставать от котировки, поэтому ориентир — свежая estimated_price.
+    IF p.price_source = 'static' OR p.price_source = 'manual' OR p.price_anchor THEN
+        v_ref := COALESCE(NULLIF(p.price_target, 0), NULLIF(p.estimated_price, 0));
+    ELSE
+        v_ref := COALESCE(NULLIF(p.estimated_price, 0), NULLIF(p.price_target, 0));
+    END IF;
     v_band := COALESCE(p.price_band, 0.20);
 
     IF v_ref IS NULL OR v_ref <= 0 THEN

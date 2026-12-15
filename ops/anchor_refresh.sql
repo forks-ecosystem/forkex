@@ -32,5 +32,15 @@ UPDATE pairs p
    AND p.price_anchor
    AND COALESCE(p.price_band, 0) > 0;
 
+-- Пары без плавного якоря (например, оракул Binance) не двигают price_target
+-- в блоке выше. Держим их price_target в ногу с estimated_price, чтобы
+-- отчётность и проверки коридора видели актуальный ориентир.
+UPDATE pairs
+   SET price_target = estimated_price, updated_at = now()
+ WHERE NOT price_anchor
+   AND price_source NOT IN ('static', 'manual')
+   AND estimated_price > 0
+   AND price_target IS DISTINCT FROM estimated_price;
+
 -- Коридор BETA: ±5% для всех пар.
 UPDATE pairs SET price_band = 0.05, updated_at = now() WHERE COALESCE(price_band, 0) <> 0.05;

@@ -128,6 +128,8 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 
 // loadRestingOrders возвращает встречные заявки книги, пересекающие цену ордера,
 // в порядке ценового приоритета (лучшие первыми), исключая собственные заявки.
+// Боты дают только maker-ликвидность: бот-тейкер не может исполняться против
+// заявки другого бота, иначе в книге появляются искусственные bot-bot сделки.
 func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData OrderData) ([]OrderData, error) {
 	var query string
 	if orderData.Side == "buy" {
@@ -140,6 +142,7 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 			  AND price <= $2
 			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
 			  AND (config_id IS DISTINCT FROM $3) AND (bot_user_id IS DISTINCT FROM $4)
+			  AND ($4 = 0 OR bot_user_id IS NULL OR bot_user_id = 0)
 			ORDER BY price ASC, created_at ASC
 			LIMIT 50
 		`
@@ -153,6 +156,7 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 			  AND price >= $2
 			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
 			  AND (config_id IS DISTINCT FROM $3) AND (bot_user_id IS DISTINCT FROM $4)
+			  AND ($4 = 0 OR bot_user_id IS NULL OR bot_user_id = 0)
 			ORDER BY price DESC, created_at ASC
 			LIMIT 50
 		`
