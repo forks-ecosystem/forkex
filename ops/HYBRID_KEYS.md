@@ -26,6 +26,38 @@ LBTC-адреса `lhyb1...` — hybrid P2PKH (ECDSA + ML-DSA-65). Приват�
   удалена вместе с `wallet_requests`. В `node_coin.addresses` hybrid-строк
   сейчас нет; они появятся при выдаче новых LBTC-адресов.
 
+## Выдача адресов и защита от гонки
+
+`node-coin` выдаёт hybrid-адрес через `legacycoreagent`; ключ создаёт нода.
+В `src/addressRegistry.js` выдача сериализована транзакционным advisory-lock
+по пользователю (`pg_advisory_xact_lock(hashtextextended(...))`) с повторной
+проверкой существующего адреса под локом. Без этого два параллельных запроса
+создавали в `wallet.json` два hybrid-ключа, и второй оставался orphan (RPC
+удаления адресов в `legacycoind` нет).
+
+Проверено mock-агентом: два параллельных запроса для одного пользователя
+дали один вызов агента и один адрес; запрос для другого пользователя — свой
+адрес. Штатный сервис перезапущен.
+
+## E2E проверка депозита на regtest (2026-12-15)
+
+Полный путь `scanner` → `deposits` → `outbox` → ledger проверен на
+regtest-узле `legacycoind` (`/srv/node-coin/regtest/lbtc`, RPC 19756) с
+временными БД, без реальных средств:
+
+- выдан hybrid-адрес `lhyb1ZsXDQA4yfRjfiER8U6AcGvRJmUicKgad2R`, в
+  `addresses` записан с `key_type='hybrid'` (account/path NULL);
+- отправлено 1 LBTC, tx
+  `224a46a1ce44fe575e2979e84f43ebd8d87853a8fb25dc1aa12bde132bbdb3e0`
+  в блоке 122; `scan-once` создал депозит `detected` на 100000000 сатоши и
+  UTXO со скриптом `00a914…88ac`;
+- после 3 блоков депозит стал `confirmed` (4 подтверждения), появилось
+  событие `deposit.confirmed`;
+- публикация outbox в тестовый ledger начислила 1.00000000 LBTC; повторная
+  публикация того же события не задвоила баланс (idempotency);
+- временные БД `node_coin_rt_hybrid` и `node_coin_rt_hybrid_ledger` удалены.
+  Тестовый hybrid-ключ остался только в regtest-кошельке.
+
 ## Правила
 
 - Не редактировать `wallet.json` и не удалять hybrid-ключи вручную: это
