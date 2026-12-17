@@ -1026,6 +1026,10 @@ RETURNING order_id;
     if (remSize > 0) {
         // Find crossing orders: opposite side, price crossing
         let crossingQuery;
+        // Human-заявки приоритетнее бот-заявок: сначала исполняем встречные
+        // заявки живых пользователей (по цене и времени), и только после них —
+        // maker-ликвидность ботов. Иначе бот перехватывает встречную сделку
+        // у пользователя, как только его цена оказывается лучше human-цены.
         if (takerSide === 'buy') {
             // Buy order crosses with sells at or below buy price
             crossingQuery = `
@@ -1037,7 +1041,9 @@ RETURNING order_id;
                   AND status IN ('open', 'partially-filled', 'filling')
                   AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
                   AND price <= $2
-                ORDER BY price ASC, created_at ASC
+                ORDER BY CASE WHEN COALESCE(bot_user_id, 0) = 0 AND COALESCE(config_id, 0) = 0
+                              THEN 0 ELSE 1 END ASC,
+                         price ASC, created_at ASC
             `;
         } else {
             // Sell order crosses with buys at or above sell price
@@ -1050,7 +1056,9 @@ RETURNING order_id;
                   AND status IN ('open', 'partially-filled', 'filling')
                   AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
                   AND price >= $2
-                ORDER BY price DESC, created_at ASC
+                ORDER BY CASE WHEN COALESCE(bot_user_id, 0) = 0 AND COALESCE(config_id, 0) = 0
+                              THEN 0 ELSE 1 END ASC,
+                         price DESC, created_at ASC
             `;
         }
 

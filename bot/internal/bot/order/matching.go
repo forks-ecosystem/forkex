@@ -127,7 +127,8 @@ func (r *OrderRepository) MatchMarketableOrder(orderData OrderData, ioc bool) (*
 }
 
 // loadRestingOrders возвращает встречные заявки книги, пересекающие цену ордера,
-// в порядке ценового приоритета (лучшие первыми), исключая собственные заявки.
+// исключая собственные заявки. Сначала идут human-заявки (по цене и времени),
+// затем бот-ликвидность: живые пользователи всегда приоритетнее ботов.
 // Боты дают только maker-ликвидность: бот-тейкер не может исполняться против
 // заявки другого бота, иначе в книге появляются искусственные bot-bot сделки.
 func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData OrderData) ([]OrderData, error) {
@@ -143,7 +144,9 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
 			  AND (config_id IS DISTINCT FROM $3) AND (bot_user_id IS DISTINCT FROM $4)
 			  AND ($4 = 0 OR bot_user_id IS NULL OR bot_user_id = 0)
-			ORDER BY price ASC, created_at ASC
+			ORDER BY CASE WHEN COALESCE(bot_user_id, 0) = 0 AND COALESCE(config_id, 0) = 0
+			              THEN 0 ELSE 1 END ASC,
+			         price ASC, created_at ASC
 			LIMIT 50
 		`
 	} else {
@@ -157,7 +160,9 @@ func (r *OrderRepository) loadRestingOrders(ctx context.Context, orderData Order
 			  AND GREATEST(size - COALESCE(accepted_amount, 0), 0) > 0
 			  AND (config_id IS DISTINCT FROM $3) AND (bot_user_id IS DISTINCT FROM $4)
 			  AND ($4 = 0 OR bot_user_id IS NULL OR bot_user_id = 0)
-			ORDER BY price DESC, created_at ASC
+			ORDER BY CASE WHEN COALESCE(bot_user_id, 0) = 0 AND COALESCE(config_id, 0) = 0
+			              THEN 0 ELSE 1 END ASC,
+			         price DESC, created_at ASC
 			LIMIT 50
 		`
 	}
