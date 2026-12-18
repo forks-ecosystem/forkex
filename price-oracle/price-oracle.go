@@ -185,7 +185,7 @@ func LoadPairs() ([]Pair, error) {
             price_max
         FROM pairs
         WHERE active = true
-        AND price_source IN ('binance', 'derived', 'kucoin', 'static', 'oracle')
+        AND price_source IN ('binance', 'derived', 'kucoin', 'static', 'oracle', 'forks.life')
         ORDER BY symbol
     `)
     if err != nil {
@@ -250,6 +250,60 @@ func GetBinancePrice(symbol string) (float64, error) {
     }
     return strconv.ParseFloat(data.Price, 64)
 }
+// Получение цены с биржи forks.life по публичному тикеру.
+// Нужно для пар вроде LBTC/USDT, которых нет на Binance/KuCoin/HollaEx:
+// цену берём с https://forks.life/v2/ticker?symbol=lbtc-usdt.
+func GetForksLifePrice(symbol string) (float64, error) {
+    url := fmt.Sprintf(
+        "https://forks.life/v2/ticker?symbol=%s",
+        symbol,
+    )
+
+    req, err := http.NewRequest("GET", url, nil)
+    if err != nil {
+        return 0, err
+    }
+    req.Header.Set("User-Agent", "forkex-price-oracle/1.0")
+
+    client := &http.Client{Timeout: 10 * time.Second}
+    resp, err := client.Do(req)
+    if err != nil {
+        return 0, err
+    }
+    defer resp.Body.Close()
+
+    if resp.StatusCode != http.StatusOK {
+        return 0, fmt.Errorf("forks.life ticker status %d", resp.StatusCode)
+    }
+
+    var data struct {
+        Last  interface{} `json:"last"`
+        Close interface{} `json:"close"`
+        Price interface{} `json:"price"`
+    }
+    if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+        return 0, err
+    }
+
+    // Публичный тикер forks.life отдаёт значения строками; поддерживаем и
+    // числовой JSON на случай изменения формата.
+    for _, raw := range []interface{}{data.Last, data.Close, data.Price} {
+        switch v := raw.(type) {
+        case float64:
+            if v > 0 {
+                return v, nil
+            }
+        case string:
+            price, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+            if err == nil && price > 0 {
+                return price, nil
+            }
+        }
+    }
+
+    return 0, fmt.Errorf("forks.life ticker has no price for %s", symbol)
+}
+
 /*
 https://api.hollaex.com/v2/oracle/prices?&assets=xht&quote=usdt&amount=1
 */
@@ -353,6 +407,9 @@ func AnchorLoop(ctx context.Context, p Pair) {
             case "oracle":
                 price, err = GetOraclePrice(p.Symbol)
                 source = "oracle"
+            case "forks.life":
+                price, err = GetForksLifePrice(p.Symbol)
+                source = "forks.life"
             default:
                 continue
             }
@@ -465,7 +522,7 @@ func ReloadPairs() {
         loopsMu.Unlock()
 
         switch p.PriceSource {
-        case "binance", "kucoin", "oracle":
+        case "binance", "kucoin", "oracle", "forks.life":
             go AnchorLoop(ctx, p)
             log.Printf("Started anchor loop for %s", p.Symbol)
         case "derived":
