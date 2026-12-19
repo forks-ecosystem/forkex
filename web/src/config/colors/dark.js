@@ -3,7 +3,7 @@ import flatten from 'flat';
 const options = { safe: true, delimiter: '_' };
 const nestedColors = {
 	base: {
-		background: '#202020',
+		background: '#111111',
 		'top-bar-navigation': '#000000',
 		'secondary-navigation-bar': '#2B2B2B',
 		'wallet-sidebar-and-popup': '#333333',
