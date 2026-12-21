@@ -64,6 +64,9 @@ func main() {
     signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
     // Запуск мониторинга статуса (heartbeat)
     go monitorStatus(manager)
+    // Автоматическая сверка с bot_configs: включение/выключение пары
+    // в админке применяется без перезапуска контейнера.
+    go reconcileBots(manager)
     log.Println("✅ Bot manager started successfully")
     log.Println("   Press Ctrl+C to stop")
     // Ожидание сигнала
@@ -129,6 +132,18 @@ func shutdownAllBots(manager *bot.BotManager) {
         }
     }
 }
+// reconcileBots периодически сверяет работающих ботов с bot_configs.
+// Это позволяет админке запускать и останавливать пары без рестарта.
+func reconcileBots(manager *bot.BotManager) {
+    ticker := time.NewTicker(10 * time.Second)
+    defer ticker.Stop()
+    for range ticker.C {
+        if err := manager.Reconcile(context.Background()); err != nil {
+            log.Printf("⚠️ Reconcile error: %v", err)
+        }
+    }
+}
+
 // monitorStatus периодически проверяет статус ботов
 func monitorStatus(manager *bot.BotManager) {
     ticker := time.NewTicker(30 * time.Second)

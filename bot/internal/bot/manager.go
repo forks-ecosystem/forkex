@@ -6,6 +6,7 @@ import (
     "fmt"
     "log"
     "sync"
+    "time"
 
     "github.com/ixbaseANT/bot/internal/market/data"
     "github.com/ixbaseANT/bot/internal/bot/order"
@@ -279,5 +280,105 @@ func (m *BotManager) StopBot(configID int) error {
 
     delete(m.bots, configID)
     log.Printf("🛑 Bot stopped: ID=%d", configID)
+    return nil
+}
+
+// activeBotConfig — минимальные данные из bot_configs, нужные для сверки.
+type activeBotConfig struct {
+    ID        int
+    BotUserID int
+    Name      string
+    UpdatedAt time.Time
+}
+
+// Reconcile приводит работающих ботов в соответствие с bot_configs.
+// Раньше бот читал bot_configs только при старте, поэтому включение пары
+// в админке не запускало бота без перезапуска контейнера. Теперь изменения
+// is_active/updated_at применяются автоматически.
+func (m *BotManager) Reconcile(ctx context.Context) error {
+    rows, err := m.db.Query(ctx, `
+        SELECT id, bot_user_id, name, updated_at
+        FROM bot_configs
+        WHERE is_active = true
+        ORDER BY id
+    `)
+    if err != nil {
+        return fmt.Errorf("query active bot configs: %w", err)
+    }
+    defer rows.Close()
+
+    desired := make(map[int]activeBotConfig)
+    for rows.Next() {
+        var c activeBotConfig
+        if err := rows.Scan(&c.ID, &c.BotUserID, &c.Name, &c.UpdatedAt); err != nil {
+            return fmt.Errorf("scan active bot config: %w", err)
+        }
+        desired[c.ID] = c
+    }
+    if err := rows.Err(); err != nil {
+        return fmt.Errorf("iterate active bot configs: %w", err)
+    }
+
+    // Снимаем копию работающих ботов, чтобы не держать блокировку
+    // менеджера во время запуска/остановки.
+    m.mu.RLock()
+    running := make(map[int]*BotInstance, len(m.bots))
+    for id, b := range m.bots {
+        running[id] = b
+    }
+    m.mu.RUnlock()
+
+    for id, b := range running {
+        d, ok := desired[id]
+        if ok && b.ConfigUpdatedAt().Equal(d.UpdatedAt) {
+            continue
+        }
+        reason := "конфигурация выключена"
+        if ok {
+            reason = "конфигурация изменена"
+        }
+        log.Printf("🔄 Reconcile: останавливаю бота %d (%s)", id, reason)
+        if err := m.StopBotAndCancelOrders(id); err != nil {
+            log.Printf("⚠️ Reconcile: не удалось остановить бота %d: %v", id, err)
+        }
+    }
+
+    for id, c := range desired {
+        m.mu.RLock()
+        _, exists := m.bots[id]
+        m.mu.RUnlock()
+        if exists {
+            continue
+        }
+        if err := m.StartBot(c.BotUserID, id); err != nil {
+            log.Printf("⚠️ Reconcile: не удалось запустить бота %d (%s): %v", id, c.Name, err)
+        }
+    }
+    return nil
+}
+
+// StopBotAndCancelOrders останавливает бота и снимает его активные заявки,
+// чтобы после выключения пары в стакане не оставались «осиротевшие» ордера.
+func (m *BotManager) StopBotAndCancelOrders(configID int) error {
+    m.mu.RLock()
+    _, exists := m.bots[configID]
+    m.mu.RUnlock()
+    if !exists {
+        return nil
+    }
+
+    if err := m.StopBot(configID); err != nil {
+        return err
+    }
+
+    if _, err := m.db.Exec(context.Background(), `
+        UPDATE orders
+           SET status = 'canceled',
+               updated_at = NOW()
+         WHERE config_id = $1
+           AND status IN ('pending', 'open', 'partially-filled', 'filling')
+    `, configID); err != nil {
+        return fmt.Errorf("cancel orders for config %d: %w", configID, err)
+    }
     return nil
 }

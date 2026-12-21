@@ -5,6 +5,7 @@ import (
     "context"
     "encoding/json"
     "fmt"
+    "time"
 
 //    "github.com/ixbaseANT/bot/internal/bot"       // или models, если BotConfig там
     "github.com/ixbaseANT/bot/internal/database"
@@ -21,7 +22,7 @@ func NewConfigRepository(db database.Database) *ConfigRepository {
 
 func (r *ConfigRepository) LoadBotConfig(ctx context.Context, configID int) (*models.BotConfig, error) {
     query := `
-        SELECT id, name, bot_user_id, strategy, parameters
+        SELECT id, name, bot_user_id, strategy, parameters, updated_at
         FROM bot_configs
         WHERE id = $1
     `
@@ -31,9 +32,10 @@ func (r *ConfigRepository) LoadBotConfig(ctx context.Context, configID int) (*mo
         botUserID  int
         strategyJSON []byte
         paramsJSON   []byte
+        updatedAt    time.Time
     )
     row := r.db.QueryRow(ctx, query, configID)
-    err := row.Scan(&id, &name, &botUserID, &strategyJSON, &paramsJSON)
+    err := row.Scan(&id, &name, &botUserID, &strategyJSON, &paramsJSON, &updatedAt)
     if err != nil {
         return nil, fmt.Errorf("query config %d: %w", configID, err)
     }
@@ -51,5 +53,6 @@ func (r *ConfigRepository) LoadBotConfig(ctx context.Context, configID int) (*mo
         BotUserID:  botUserID,
         Strategy:   strategy,
         Parameters: parameters,
+        UpdatedAt:  updatedAt,
     }, nil
 }

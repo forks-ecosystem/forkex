@@ -25,6 +25,7 @@ type BotInstanceData struct {
     Info        models.BotInfo
     IsRunning   bool
     StopChan    chan struct{}
+    DoneChan    chan struct{}
     LastError   string
     LastSuccess time.Time
     History     *repository.StrategyHistoryRepository
@@ -103,6 +104,7 @@ func NewBotInstance(configID,
             },
             IsRunning:   false,
             StopChan:    make(chan struct{}),
+            DoneChan:    make(chan struct{}),
             LastError:   "",
             LastSuccess: time.Time{},
             History:     history,
@@ -128,6 +130,7 @@ func (b *BotInstance) Start() error {
     b.data.Info.IsActive = true
     b.data.Info.Status = "running"
     b.data.StopChan = make(chan struct{})
+    b.data.DoneChan = make(chan struct{})
     // Запускаем в горутине
     b.recordEvent(models.EventStarted, func(e *models.StrategyHistory) {
         e.State = "running"
@@ -169,6 +172,11 @@ func (b *BotInstance) executeCycle() {
     }()
     b.mu.Lock()
     defer b.mu.Unlock()
+    // После Stop() тикер может успеть вызвать ещё один цикл. Не даём
+    // стратегии выставить заявки уже после остановки бота.
+    if !b.data.IsRunning {
+        return
+    }
     // Обновляем время активности
     uptime := time.Since(b.data.Stats.StartedAt)
     b.data.Stats.ActiveTime = int64(uptime.Seconds())
@@ -216,23 +224,46 @@ func (b *BotInstance) onStop() {
         e.Result = "completed"
     })
 
+    if b.data.DoneChan != nil {
+        close(b.data.DoneChan)
+    }
+
     log.Printf("Bot %d ('%s') stopped", 
         b.data.Config.ID, b.data.Config.Name)
 }
 
-// Stop останавливает бота
+// Stop останавливает бота и ждёт завершения текущего цикла. Это важно,
+// чтобы после остановки бот не успел выставить ещё одну заявку.
 func (b *BotInstance) Stop() error {
     b.mu.Lock()
-    defer b.mu.Unlock()
-
     if !b.data.IsRunning {
+        b.mu.Unlock()
         return nil // Уже остановлен
     }
 
-    close(b.data.StopChan)
+    configID := b.data.Config.ID
     b.data.IsRunning = false
-    
+    close(b.data.StopChan)
+    done := b.data.DoneChan
+    b.mu.Unlock()
+
+    if done != nil {
+        select {
+        case <-done:
+        case <-time.After(10 * time.Second):
+            return fmt.Errorf("bot %d did not stop within 10 seconds", configID)
+        }
+    }
     return nil
+}
+
+// ConfigUpdatedAt возвращает время последнего изменения конфигурации.
+// По нему менеджер понимает, что параметры бота изменились и его нужно
+// перезапустить без перезапуска всего контейнера.
+func (b *BotInstance) ConfigUpdatedAt() time.Time {
+    b.mu.RLock()
+    defer b.mu.RUnlock()
+    return b.data.Config.UpdatedAt
 }
 
 // updatePerformanceMetrics обновляет метрики производительности
