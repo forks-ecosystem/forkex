@@ -24,23 +24,25 @@ DB_DEFAULT = "/srv/fork/ixbase.db"
 BACKUP_DIR = "/root/backups"
 
 MARKER = "initForkexMenuKeyboard"
-VERSION_MARKER = "forkex-menu-keyboard:v2"
+VERSION_MARKER = "forkex-menu-keyboard:v3"
 OLD_LINK = "<a href=javascript:void(0) onclick=loadIframe('$lf')>"
 NEW_LINK = "<a href='javascript:void(0)' data-link='$lf' onclick=loadIframe('$lf')>"
 
 CSS = """<style>
 #sidebar { overflow-y: auto; }
 #sidebar ul li a:focus {
-  outline: 2px solid #9aa8ff;
-  outline-offset: 2px;
-  background-color: #34495e;
-  border-radius: 4px;
+  outline: none;
+  background-color: transparent;
+  border-radius: 0;
 }
-#sidebar ul li a[aria-current='true'] { color: #9aa8ff; }
+#sidebar ul li a[aria-current='true'] {
+  color: #9aa8ff;
+  box-shadow: inset 3px 0 0 #9aa8ff;
+}
 </style>"""
 
 JS = """<script>
-/* forkex-menu-keyboard:v2: стрелки/Home/End/Enter/Space + запоминание позиции */
+/* forkex-menu-keyboard:v3: стрелки/Home/End/Enter/Space + запоминание позиции */
 (function(){
   var STORAGE_KEY='forkex.menu.current.v1';
   function initForkexMenuKeyboard(){
@@ -111,6 +113,7 @@ JS = """<script>
 </script>"""
 
 OLD_SCRIPT_RE = re.compile(r"<script>\s*/\* forkex-menu-keyboard:.*?</script>", re.S)
+OLD_CSS_RE = re.compile(r"<style>\s*#sidebar \{ overflow-y: auto; \}.*?</style>", re.S)
 
 
 def backup_db(src, dst):
@@ -132,6 +135,9 @@ def patch_page(text):
         new_text, count = OLD_SCRIPT_RE.subn(lambda _m: JS, text, count=1)
         if count != 1:
             raise RuntimeError("не найден старый JS-блок навигации меню")
+        new_text, css_count = OLD_CSS_RE.subn(lambda _m: CSS, new_text, count=1)
+        if css_count != 1:
+            raise RuntimeError("не найден старый CSS-блок навигации меню")
         return new_text, new_text != text
     if text.count(OLD_LINK) != 1:
         raise RuntimeError("не найден уникальный шаблон ссылки меню (найдено %d)" % text.count(OLD_LINK))
