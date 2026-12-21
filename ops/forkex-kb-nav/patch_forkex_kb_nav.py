@@ -8,12 +8,15 @@
   - добавляет data-link пунктам меню;
   - добавляет CSS фокуса/прокрутки сайдбара;
   - добавляет JS: стрелки, Home/End, Enter/Space, roving tabindex,
-    focus() и scrollIntoView({block:'nearest'}).
+    focus() и scrollIntoView({block:'nearest'});
+  - запоминает выбранный пункт меню в localStorage и после перезагрузки
+    страницы возвращает на него фокус, aria-current и прокрутку.
 """
 
 import argparse
 import datetime
 import os
+import re
 import sqlite3
 import sys
 
@@ -21,6 +24,7 @@ DB_DEFAULT = "/srv/fork/ixbase.db"
 BACKUP_DIR = "/root/backups"
 
 MARKER = "initForkexMenuKeyboard"
+VERSION_MARKER = "forkex-menu-keyboard:v2"
 OLD_LINK = "<a href=javascript:void(0) onclick=loadIframe('$lf')>"
 NEW_LINK = "<a href='javascript:void(0)' data-link='$lf' onclick=loadIframe('$lf')>"
 
@@ -36,32 +40,55 @@ CSS = """<style>
 </style>"""
 
 JS = """<script>
-/* forkex-menu-keyboard: стрелки/Home/End/Enter/Space по списку меню */
+/* forkex-menu-keyboard:v2: стрелки/Home/End/Enter/Space + запоминание позиции */
 (function(){
+  var STORAGE_KEY='forkex.menu.current.v1';
   function initForkexMenuKeyboard(){
     var nav=document.getElementById('sidebar');
     if(!nav) return;
     var items=Array.prototype.slice.call(nav.querySelectorAll('ul li > a'));
     if(!items.length) return;
     var current=0;
-    function setCurrent(i, moveFocus){
+    function itemKey(el){ return el.getAttribute('data-link')||''; }
+    function loadSaved(){
+      try { return window.localStorage ? window.localStorage.getItem(STORAGE_KEY) : null; }
+      catch(e){ return null; }
+    }
+    function saveCurrent(el){
+      var key=itemKey(el);
+      if(!key) return;
+      try { if(window.localStorage) window.localStorage.setItem(STORAGE_KEY,key); }
+      catch(e){}
+    }
+    function setCurrent(i, moveFocus, persist){
       if(i<0) i=items.length-1;
       if(i>=items.length) i=0;
       current=i;
+      var active=items[current];
       items.forEach(function(el,n){
         el.tabIndex=(n===current)?0:-1;
         if(n===current) el.setAttribute('aria-current','true');
         else el.removeAttribute('aria-current');
       });
+      if(persist!==false) saveCurrent(active);
       if(moveFocus){
-        var el=items[current];
-        el.focus();
-        if(el.scrollIntoView) el.scrollIntoView({block:'nearest', inline:'nearest'});
+        try { active.focus({preventScroll:true}); }
+        catch(e){ active.focus(); }
+        if(active.scrollIntoView) active.scrollIntoView({block:'nearest', inline:'nearest'});
+      }
+    }
+    var saved=loadSaved();
+    var startIndex=0;
+    var restored=false;
+    if(saved){
+      for(var k=0;k<items.length;k++){
+        if(itemKey(items[k])===saved){ startIndex=k; restored=true; break; }
       }
     }
     items.forEach(function(el,n){
-      el.tabIndex=(n===0)?0:-1;
+      el.tabIndex=(n===startIndex)?0:-1;
       el.addEventListener('focus',function(){ setCurrent(n,false); });
+      el.addEventListener('click',function(){ setCurrent(n,false); });
       el.addEventListener('keydown',function(e){
         var key=e.key;
         if(key==='ArrowDown' || key==='ArrowRight'){ e.preventDefault(); setCurrent(current+1,true); }
@@ -76,12 +103,14 @@ JS = """<script>
         }
       });
     });
-    setCurrent(0,false);
+    setCurrent(startIndex, restored, restored);
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', initForkexMenuKeyboard);
   else initForkexMenuKeyboard();
 })();
 </script>"""
+
+OLD_SCRIPT_RE = re.compile(r"<script>\s*/\* forkex-menu-keyboard:.*?</script>", re.S)
 
 
 def backup_db(src, dst):
@@ -96,8 +125,14 @@ def backup_db(src, dst):
 
 
 def patch_page(text):
-    if MARKER in text:
+    if VERSION_MARKER in text:
         return text, False
+    # Обновляем страницу, уже пропатченную предыдущей версией скрипта.
+    if MARKER in text or "forkex-menu-keyboard:" in text:
+        new_text, count = OLD_SCRIPT_RE.subn(lambda _m: JS, text, count=1)
+        if count != 1:
+            raise RuntimeError("не найден старый JS-блок навигации меню")
+        return new_text, new_text != text
     if text.count(OLD_LINK) != 1:
         raise RuntimeError("не найден уникальный шаблон ссылки меню (найдено %d)" % text.count(OLD_LINK))
     if text.count("<title>ForkEx</title>") != 1:
@@ -139,7 +174,7 @@ def main():
         new_p5, ch5 = patch_page(p5 or "")
         new_p9, ch9 = patch_page(p9 or "")
         if not ch5 and not ch9:
-            print("уже пропатчено (маркер %s присутствует)" % MARKER)
+            print("уже пропатчено (маркер %s присутствует)" % VERSION_MARKER)
             return 0
         con.execute("BEGIN IMMEDIATE")
         con.execute("UPDATE blkinf00 SET p5=?, p9=? WHERE p0=?", (new_p5, new_p9, p0))
