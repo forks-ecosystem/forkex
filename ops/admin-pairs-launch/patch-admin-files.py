@@ -7,12 +7,14 @@
 
 Что меняется:
   1. Обработчик `run_scenario` в index.php заменяется на общий обработчик
-     из `run_scenario.php` (per-pair bot_configs, order_size >= min_size,
-     удаление только заявок выбранных ботов).
+     из `run_scenario.php` (per-pair bot_configs, рабочий order_size из
+     админки, удаление только заявок выбранных ботов, без пересоздания
+     свечей).
   2. `runAllEnabled` в scenario.php отправляет один запрос на все
      выбранные пары с `scope=selection` и `pair_params`, а не по одному
      POST на пару.
-  3. Дефолтный объём LBTC-пары поднимается с 10 до 20 (min_size).
+  3. В `$pairDefaults` выставляются рабочие объёмы заявок: 0.01 для
+     lbtc-usdt/lbtc-rvn/rvn-usdt и 10 для evr-rvn (а не 20/10).
   4. По умолчанию включены все три беты-пары: lbtc-usdt, lbtc-rvn, rvn-usdt.
 
 Скрипт идемпотентен: повторный запуск ничего не меняет.
@@ -118,8 +120,17 @@ NEW_RUN_ALL = """function runAllEnabled(){
 }"""
 
 OLD_RUN_ALL_RE = re.compile(r"function runAllEnabled\(\)\{.*?\n\}", re.S)
-OLD_DEFAULT = "'lbtc-usdt'=>['price'=>'0.000100','spread'=>'0.50','levels'=>'10','volume'=>'10'"
-NEW_DEFAULT = "'lbtc-usdt'=>['price'=>'0.000100','spread'=>'0.50','levels'=>'10','volume'=>'20'"
+PAIR_DEFAULT_VOLUMES = {
+    "lbtc-usdt": "0.01",
+    "lbtc-rvn": "0.01",
+    "rvn-usdt": "0.01",
+    "evr-rvn": "10",
+}
+PAIR_DEFAULTS = {
+    "lbtc-rvn": {"price": "0.156", "spread": "0.50", "levels": "10", "volume": "0.01", "candles": "50"},
+    "rvn-usdt": {"price": "0.00053", "spread": "0.50", "levels": "10", "volume": "0.01", "candles": "50"},
+    "evr-rvn": {"price": "0.0218", "spread": "0.50", "levels": "3", "volume": "10", "candles": "50"},
+}
 OLD_ENABLED = "$defaultEnabled=['lbtc-usdt'];"
 NEW_ENABLED = "$defaultEnabled=['lbtc-usdt','lbtc-rvn','rvn-usdt'];"
 
@@ -172,14 +183,67 @@ def patch_scenario(code):
             raise RuntimeError("scenario.php: не найден runAllEnabled")
         code = OLD_RUN_ALL_RE.sub(NEW_RUN_ALL, code, count=1)
         changed = True
-    if OLD_DEFAULT in code:
-        code = code.replace(OLD_DEFAULT, NEW_DEFAULT)
+    code, defaults_changed = patch_pair_defaults(code)
+    if defaults_changed:
+        changed = True
+    code, card_size_changed = patch_pair_card_size(code)
+    if card_size_changed:
         changed = True
     if OLD_ENABLED in code:
         code = code.replace(OLD_ENABLED, NEW_ENABLED)
         changed = True
     return code, changed
 
+
+def patch_pair_card_size(code):
+    """Убирает жёсткий fallback объёма '10' при запуске пары из карточки:
+    пустое поле должно брать pairs.volume, а не 10 LBTC/EVR."""
+    def repl(m):
+        stmt = m.group(0)
+        if "||'10';" in stmt:
+            return stmt.replace("||'10';", "||'';")
+        if "||\\'10\\';" in stmt:
+            return stmt.replace("||\\'10\\';", "||\\'\\';")
+        return stmt
+    new_code = re.sub(r"const size=[^\n;]*;", repl, code)
+    return new_code, new_code != code
+
+
+
+def patch_pair_defaults(code):
+    """Выставляет рабочие объёмы в $pairDefaults и добавляет описания
+    lbtc-rvn/rvn-usdt/evr-rvn, сохраняя стиль экранирования кавычек."""
+    m = re.search(r"\$pairDefaults\s*=\s*\[.*?\];", code, re.S)
+    if not m:
+        return code, False
+    block = m.group(0)
+    esc = "\\'" if "\\'" in block else "'"
+    lines = block.splitlines()
+    present = set()
+    for line in lines:
+        mm = re.search(r"(\\?')?(lbtc-usdt|btc-usdt|eth-usdt|eth-btc|sol-usdt|trx-usdt|xht-usdt|gor-usdt|kas-usdt|lbtc-rvn|rvn-usdt|evr-rvn)(\\?')?\s*=>", line)
+        if mm:
+            present.add(mm.group(2))
+    out = []
+    for line in lines:
+        mm = re.search(r"(\\?')?(lbtc-usdt|btc-usdt|eth-usdt|eth-btc|sol-usdt|trx-usdt|xht-usdt|gor-usdt|kas-usdt|lbtc-rvn|rvn-usdt|evr-rvn)(\\?')?\s*=>", line)
+        if mm:
+            sym = mm.group(2)
+            if sym in PAIR_DEFAULT_VOLUMES:
+                line = re.sub(r"(volume\\?['\"]*\s*=>\s*\\?['\"]*)[0-9.]+", lambda x: x.group(1) + PAIR_DEFAULT_VOLUMES[sym], line, count=1)
+        out.append(line)
+        if "lbtc-usdt" in line and "=>" in line:
+            for sym, d in PAIR_DEFAULTS.items():
+                if sym in present:
+                    continue
+                vals = ",".join(f"{esc}{k}{esc}=>{esc}{v}{esc}" for k, v in d.items())
+                prefix = line[:len(line) - len(line.lstrip())]
+                out.append(f"{prefix}{esc}{sym}{esc} =>[{vals}],")
+                present.add(sym)
+    new_block = "\n".join(out)
+    if new_block == block:
+        return code, False
+    return code[:m.start()] + new_block + code[m.end():], True
 
 def backup(path):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

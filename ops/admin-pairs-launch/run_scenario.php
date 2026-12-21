@@ -2,8 +2,10 @@
 // pairs-launch-fix: выбор пар в админке — источник истины.
 // Обработчик cold-сценария: запускает ботов только для выбранных пар,
 // создаёт/обновляет bot_configs на каждую пару и не трогает заявки
-// живых пользователей. Размер заявки поднимается до pairs.min_size,
-// иначе триггер fx_order_price_guard отклоняет её с SIZE_BELOW_MIN.
+// живых пользователей. Размер заявки берётся из параметров пары в админке
+// (при пустом значении — из pairs.volume) и только при необходимости
+// поднимается до pairs.min_size, иначе триггер fx_order_price_guard
+// отклонит её с SIZE_BELOW_MIN.
     if($act==='run_scenario'){
         $scenario=$_POST['scenario']??'';
         $steps=[];
@@ -24,12 +26,13 @@
             $selectedPairs=[];
             foreach($usePairs as $pairSymRaw){
                 $pairSym=pg_escape_string($dbconn,(string)$pairSymRaw);
-                $pr=@pg_fetch_assoc(@pg_query($dbconn,"SELECT id,symbol,min_size,increment_size FROM pairs WHERE symbol='$pairSym' LIMIT 1"));
+                $pr=@pg_fetch_assoc(@pg_query($dbconn,"SELECT id,symbol,min_size,increment_size,volume FROM pairs WHERE symbol='$pairSym' LIMIT 1"));
                 if(!$pr){$steps[]="пара $pairSymRaw не найдена в pairs";continue;}
                 $selectedPairs[$pr['symbol']]=[
                     'id'=>intval($pr['id']),
                     'min_size'=>floatval($pr['min_size']),
-                    'increment_size'=>floatval($pr['increment_size'])
+                    'increment_size'=>floatval($pr['increment_size']),
+                    'volume'=>floatval($pr['volume'] ?? 0)
                 ];
             }
             if(!count($selectedPairs))adm_json(false,'Не выбрано ни одной существующей пары');
@@ -62,8 +65,6 @@
             } else { $steps[]='снимок балансов пуст — пропущено'; }
 
             $strategyJsonDefault=pg_escape_string($dbconn,json_encode(['name'=>'Conservative Market Maker','version'=>'1.0','settings'=>['update_rate'=>300],'code_name'=>'conservative_market_maker'],JSON_UNESCAPED_UNICODE));
-            $interval=300;
-            $totalCandles=0;
             $totalBots=0;
 
             foreach($selectedPairs as $pairSym=>$meta){
@@ -74,15 +75,17 @@
                 $price=floatval($pp['price']??$_POST['price']??0.0001);
                 $spread=floatval($pp['spread']??$_POST['spread']??0.05);
                 $depth=intval($pp['depth']??$_POST['depth']??10); if($depth<1)$depth=10;
-                $size=floatval($pp['size']??$_POST['size']??10);
-                $candlesCount=intval($pp['candles']??$_POST['candles']??50);
+                $size=floatval($pp['size']??$pp['volume']??$_POST['size']??$_POST['volume']??0);
+                if($size<=0)$size=floatval($meta['volume']??0);
+                if($size<=0)$size=0.01;
                 if($price<=0)$price=0.0001;
                 if($spread<0)$spread=0.05;
 
                 // Минимальный размер заявки задаётся в базовой валюте.
-                // Поднимаем размер до min_size и выравниваем по increment_size,
-                // иначе триггер fx_order_price_guard отклонит заявку
-                // (SIZE_BELOW_MIN) и бот будет выглядеть «не запущенным».
+                // Админка задаёт рабочий объём; поднимаем его до min_size
+                // только если он меньше минимума пары, и выравниваем по
+                // increment_size, иначе триггер fx_order_price_guard отклонит
+                // заявку (SIZE_BELOW_MIN / INVALID_SIZE_INCREMENT).
                 if($minSize>0 && $size<$minSize)$size=$minSize;
                 if($incrSize>0 && $size>0){
                     $size=round(ceil($size/$incrSize-1e-12)*$incrSize,12);
@@ -96,23 +99,10 @@
                     @pg_query($dbconn,"DELETE FROM orders WHERE pair_id=$pairId AND (bot_user_id IN ($ids) OR user_id IN ($ids) OR config_id IN (SELECT id FROM bot_configs WHERE bot_user_id IN ($ids)))");
                     @pg_query($dbconn,"DELETE FROM trades WHERE symbol='$pairSym' AND maker_id IN ($ids) AND taker_id IN ($ids)");
                 }
-                @pg_query($dbconn,"DELETE FROM candles WHERE pair_id=$pairId");
-                $steps[]="$pairSym: данные пары сброшены (ордера только выбранных ботов)";
-
-                // Свечи.
-                $halfSpread=$spread/200;
-                $added=0; $start=strtotime('today 00:00:00'); $now=time();
-                for($t=$start;$t<$now&&$added<$candlesCount;$t+=$interval){
-                    $r=@pg_fetch_row(pg_query($dbconn,"SELECT 1 FROM candles WHERE pair_id=$pairId AND timestamp=$t AND timeframe='5m'"));
-                    if(!$r){
-                        $noise=1+(mt_rand(-50,50)/10000);
-                        $o=$price*$noise; $h=$o*(1+$halfSpread); $l=$o*(1-$halfSpread); $c=$o*(1+mt_rand(-30,30)/10000); $v=mt_rand(100,5000);
-                        @pg_query($dbconn,"INSERT INTO candles (pair_id,timeframe,timestamp,open,high,low,close,volume) VALUES ($pairId,'5m',$t,$o,$h,$l,$c,$v)");
-                        $added++;
-                    }
-                }
-                $totalCandles+=$added;
-                if($added>0)$steps[]="свечи $pairSym: $added";
+                $steps[]="$pairSym: заявки выбранных ботов сброшены (human-заявки сохранены)";
+                // Свечи не удаляем и не синтезируем: история графика остаётся
+                // реальной, сценарий запуска пар её не перезаписывает.
+                $steps[]="свечи $pairSym: без изменений";
 
                 // bot_configs: отдельная запись на каждую выбранную пару.
                 if(count($actors)){
@@ -131,11 +121,12 @@
                         $params['spread']=$spread;
                         $params['levels']=$depth;
                         $params['order_size']=$size;
-                        // Динамический сайзинг стратегий читает order_size_min/max
-                        // и игнорирует order_size, если границы остались старыми.
-                        // Фиксируем обе границы на размере пары, чтобы заявка
-                        // не опускалась ниже pairs.min_size.
-                        $params['order_size_min']=$size;
+                        // Динамический сайзинг стратегий читает order_size_min/max.
+                        // Не сворачиваем границы в одно значение: нижняя — торговый
+                        // минимум пары (но не больше рабочего размера), верхняя —
+                        // рабочий размер заявки из админки/pairs.volume.
+                        $orderMin=($minSize>0&&$minSize<$size)?$minSize:$size;
+                        $params['order_size_min']=round($orderMin,12);
                         $params['order_size_max']=$size;
                         if(!isset($params['max_position'])||floatval($params['max_position'])<$size*$depth)$params['max_position']=$size*$depth;
                         $strategyEsc=pg_escape_string($dbconn,$strategy);
@@ -157,7 +148,6 @@
                 @pg_query($dbconn,"UPDATE market_makers SET active=true,updated_at=NOW() WHERE buyer_id IN ($ids) OR seller_id IN ($ids)");
                 $steps[]='маркет-мейкеры активированы для выбранных Trading Actors';
             }
-            $steps[]="всего свечей: $totalCandles";
             $steps[]="bot_configs подготовлено: $totalBots";
             $steps[]='бот перечитает bot_configs автоматически в течение 10 секунд';
             adm_json(true,['ok'=>true,'steps'=>$steps]);

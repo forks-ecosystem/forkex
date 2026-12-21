@@ -4,11 +4,13 @@
 Что делает:
   1. Заменяет обработчик run_scenario в hollaex-adm-index (p9) и
      hollaex-adm-bot (p5) на версию, которая создаёт bot_configs
-     на каждую выбранную пару, поднимает order_size до pairs.min_size
-     и не удаляет заявки живых пользователей.
+     на каждую выбранную пару, берёт рабочий order_size из админки
+     (с подъёмом до pairs.min_size только при необходимости), не удаляет
+     заявки живых пользователей и не пересоздаёт свечи.
   2. Заменяет JS runAllEnabled в hollaex-adm-scenario: выбранные пары
      отправляются одним запросом с pair_params, а не по одной.
-  3. Поднимает дефолтный объём LBTC-пар с 10 до 20 в scenario/scenCard.
+  3. Выставляет рабочие объёмы по умолчанию в scenario/scenCard:
+     0.01 для lbtc-usdt/lbtc-rvn/rvn-usdt и 10 для evr-rvn.
 
 Скрипт идемпотентен: повторный запуск ничего не меняет.
 Перед изменением создаётся резервная копия SQLite-базы.
@@ -112,8 +114,17 @@ NEW_RUN_ALL = """function runAllEnabled(){
   });
 }"""
 
-OLD_DEFAULT = "'lbtc-usdt'=>['price'=>'0.000100','spread'=>'0.50','levels'=>'10','volume'=>'10'   ,'candles'=>'50']"
-NEW_DEFAULT = "'lbtc-usdt'=>['price'=>'0.000100','spread'=>'0.50','levels'=>'10','volume'=>'20'   ,'candles'=>'50']"
+PAIR_DEFAULT_VOLUMES = {
+    "lbtc-usdt": "0.01",
+    "lbtc-rvn": "0.01",
+    "rvn-usdt": "0.01",
+    "evr-rvn": "10",
+}
+PAIR_DEFAULTS = {
+    "lbtc-rvn": {"price": "0.156", "spread": "0.50", "levels": "10", "volume": "0.01", "candles": "50"},
+    "rvn-usdt": {"price": "0.00053", "spread": "0.50", "levels": "10", "volume": "0.01", "candles": "50"},
+    "evr-rvn": {"price": "0.0218", "spread": "0.50", "levels": "3", "volume": "10", "candles": "50"},
+}
 
 
 def load_handler():
@@ -166,11 +177,55 @@ def replace_run_all(code):
     return pattern.sub(NEW_RUN_ALL, code, count=1), True
 
 
-def replace_default(code):
-    if OLD_DEFAULT not in code:
-        return code, False
-    return code.replace(OLD_DEFAULT, NEW_DEFAULT), True
+def patch_pair_card_size(code):
+    """Убирает жёсткий fallback объёма '10' при запуске пары из карточки:
+    пустое поле должно брать pairs.volume, а не 10 LBTC/EVR."""
+    def repl(m):
+        stmt = m.group(0)
+        if "||'10';" in stmt:
+            return stmt.replace("||'10';", "||'';")
+        if "||\\'10\\';" in stmt:
+            return stmt.replace("||\\'10\\';", "||\\'\\';")
+        return stmt
+    new_code = re.sub(r"const size=[^\n;]*;", repl, code)
+    return new_code, new_code != code
 
+
+
+def patch_pair_defaults(code):
+    """Выставляет рабочие объёмы в $pairDefaults и добавляет описания
+    lbtc-rvn/rvn-usdt/evr-rvn, сохраняя стиль экранирования кавычек."""
+    m = re.search(r"\$pairDefaults\s*=\s*\[.*?\];", code, re.S)
+    if not m:
+        return code, False
+    block = m.group(0)
+    esc = "\\'" if "\\'" in block else "'"
+    lines = block.splitlines()
+    present = set()
+    for line in lines:
+        mm = re.search(r"(\\?')?(lbtc-usdt|btc-usdt|eth-usdt|eth-btc|sol-usdt|trx-usdt|xht-usdt|gor-usdt|kas-usdt|lbtc-rvn|rvn-usdt|evr-rvn)(\\?')?\s*=>", line)
+        if mm:
+            present.add(mm.group(2))
+    out = []
+    for line in lines:
+        mm = re.search(r"(\\?')?(lbtc-usdt|btc-usdt|eth-usdt|eth-btc|sol-usdt|trx-usdt|xht-usdt|gor-usdt|kas-usdt|lbtc-rvn|rvn-usdt|evr-rvn)(\\?')?\s*=>", line)
+        if mm:
+            sym = mm.group(2)
+            if sym in PAIR_DEFAULT_VOLUMES:
+                line = re.sub(r"(volume\\?['\"]*\s*=>\s*\\?['\"]*)[0-9.]+", lambda x: x.group(1) + PAIR_DEFAULT_VOLUMES[sym], line, count=1)
+        out.append(line)
+        if "lbtc-usdt" in line and "=>" in line:
+            for sym, d in PAIR_DEFAULTS.items():
+                if sym in present:
+                    continue
+                vals = ",".join(f"{esc}{k}{esc}=>{esc}{v}{esc}" for k, v in d.items())
+                prefix = line[:len(line) - len(line.lstrip())]
+                out.append(f"{prefix}{esc}{sym}{esc} =>[{vals}],")
+                present.add(sym)
+    new_block = "\n".join(out)
+    if new_block == block:
+        return code, False
+    return code[:m.start()] + new_block + code[m.end():], True
 
 def patch_db(db_path, dry_run=False):
     handler = load_handler()
@@ -216,8 +271,9 @@ def patch_db(db_path, dry_run=False):
                     continue
                 rowid, code = row
                 new_code, changed_js = replace_run_all(code)
-                new_code, changed_def = replace_default(new_code)
-                if changed_js or changed_def:
+                new_code, changed_def = patch_pair_defaults(new_code)
+                new_code, changed_size = patch_pair_card_size(new_code)
+                if changed_js or changed_def or changed_size:
                     changes.append((page, field, len(code), len(new_code)))
                     if not dry_run:
                         cur.execute(
@@ -235,7 +291,9 @@ def patch_db(db_path, dry_run=False):
                 if not row or row[1] is None:
                     continue
                 rowid, code = row
-                new_code, changed = replace_default(code)
+                new_code, changed = patch_pair_defaults(code)
+                new_code, changed_size = patch_pair_card_size(new_code)
+                changed = changed or changed_size
                 if changed:
                     changes.append((page, field, len(code), len(new_code)))
                     if not dry_run:
