@@ -10,7 +10,8 @@
   - добавляет JS: стрелки, Home/End, Enter/Space, roving tabindex,
     focus() и scrollIntoView({block:'nearest'});
   - запоминает выбранный пункт меню в localStorage и после перезагрузки
-    страницы возвращает на него фокус, aria-current и прокрутку.
+    страницы возвращает на него фокус, aria-current и прокрутку;
+  - переключает сворачивание/разворачивание сайдбара клавишей Esc.
 """
 
 import argparse
@@ -24,7 +25,7 @@ DB_DEFAULT = "/srv/fork/ixbase.db"
 BACKUP_DIR = "/root/backups"
 
 MARKER = "initForkexMenuKeyboard"
-VERSION_MARKER = "forkex-menu-keyboard:v5"
+VERSION_MARKER = "forkex-menu-keyboard:v7"
 OLD_LINK = "<a href=javascript:void(0) onclick=loadIframe('$lf')>"
 NEW_LINK = "<a href='javascript:void(0)' data-link='$lf' onclick=loadIframe('$lf')>"
 
@@ -46,7 +47,7 @@ CSS = """<style>
 </style>"""
 
 JS = """<script>
-/* forkex-menu-keyboard:v5: стрелки/Home/End/Enter/Space + запоминание позиции */
+/* forkex-menu-keyboard:v7: стрелки/Home/End/Enter/Space + запоминание позиции + Esc сворачивает сайдбар */
 (function(){
   var STORAGE_KEY='forkex.menu.current.v1';
   function initForkexMenuKeyboard(){
@@ -110,6 +111,34 @@ JS = """<script>
       });
     });
     setCurrent(startIndex, restored, restored);
+    function handleEsc(e){
+      if(e.key!=='Escape' && e.key!=='Esc' && e.keyCode!==27) return;
+      e.preventDefault();
+      var collapsed=nav.style.left==='100%';
+      if(collapsed){
+        if(typeof clS==='function') clS();
+        else { nav.style.left='0%'; }
+      } else {
+        if(typeof clX==='function') clX();
+        else { nav.style.left='100%'; }
+      }
+    }
+    document.addEventListener('keydown',handleEsc,true);
+    /* Esc работает и когда фокус внутри same-origin iframe */
+    function bindFrameEsc(){
+      var frame=document.getElementById('cFrame');
+      if(!frame) return;
+      try{
+        var doc=frame.contentDocument;
+        if(doc && !doc.__forkexMenuEscBound){
+          doc.__forkexMenuEscBound=true;
+          doc.addEventListener('keydown',handleEsc,true);
+        }
+      }catch(e){}
+    }
+    var frame=document.getElementById('cFrame');
+    if(frame) frame.addEventListener('load',bindFrameEsc);
+    bindFrameEsc();
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', initForkexMenuKeyboard);
   else initForkexMenuKeyboard();
