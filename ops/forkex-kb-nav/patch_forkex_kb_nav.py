@@ -24,12 +24,16 @@ DB_DEFAULT = "/srv/fork/ixbase.db"
 BACKUP_DIR = "/root/backups"
 
 MARKER = "initForkexMenuKeyboard"
-VERSION_MARKER = "forkex-menu-keyboard:v3"
+VERSION_MARKER = "forkex-menu-keyboard:v5"
 OLD_LINK = "<a href=javascript:void(0) onclick=loadIframe('$lf')>"
 NEW_LINK = "<a href='javascript:void(0)' data-link='$lf' onclick=loadIframe('$lf')>"
 
 CSS = """<style>
 #sidebar { overflow-y: auto; }
+#sidebar ul li a {
+  border-left: 3px solid transparent;
+  padding-left: 12px;
+}
 #sidebar ul li a:focus {
   outline: none;
   background-color: transparent;
@@ -37,12 +41,12 @@ CSS = """<style>
 }
 #sidebar ul li a[aria-current='true'] {
   color: #9aa8ff;
-  box-shadow: inset 3px 0 0 #9aa8ff;
+  border-left-color: #9aa8ff;
 }
 </style>"""
 
 JS = """<script>
-/* forkex-menu-keyboard:v3: стрелки/Home/End/Enter/Space + запоминание позиции */
+/* forkex-menu-keyboard:v5: стрелки/Home/End/Enter/Space + запоминание позиции */
 (function(){
   var STORAGE_KEY='forkex.menu.current.v1';
   function initForkexMenuKeyboard(){
